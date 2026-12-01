@@ -2,10 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { CircleCheck, Clock, Document, List, Plus, Search, Warning } from '@element-plus/icons-vue'
 import { taskApi } from '../api/client'
 import { del, get, post, put } from '../api/http'
 import type { Task } from '../api/types'
 import { useSessionStore } from '../stores/session'
+import '../styles/project-workspace.css'
 
 interface Page {
   id: number
@@ -26,6 +28,33 @@ const loading = ref(false)
 const error = ref('')
 const title = ref('')
 const content = ref('')
+const search = ref('')
+const drawerOpen = ref(false)
+
+const visiblePages = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase()
+  return pages.value.filter(page => page.title.toLocaleLowerCase().includes(query))
+})
+const taskStats = computed(() => {
+  const today = new Date().toLocaleDateString('sv-SE')
+  const done = tasks.value.filter(task => task.status === 'DONE').length
+  const doing = tasks.value.filter(task => task.status === 'DOING').length
+  const review = tasks.value.filter(task => task.status === 'REVIEW').length
+  const overdue = tasks.value.filter(task => task.status !== 'DONE' && task.dueDate && task.dueDate < today).length
+  const rate = tasks.value.length ? Math.round(done / tasks.value.length * 100) : 0
+  return [
+    { label: '总任务数', value: tasks.value.length, detail: `${tasks.value.length - done - doing - review} 项待开始`, icon: List, tone: 'indigo' },
+    { label: '进行中 / 待验收', value: `${doing} / ${review}`, detail: `${doing + review} 项正在流转`, icon: Clock, tone: 'blue' },
+    { label: '已完成交付', value: done, detail: `任务完成率 ${rate}%`, icon: CircleCheck, tone: 'green' },
+    { label: '逾期未完成', value: overdue, detail: '按任务截止日期统计', icon: Warning, tone: 'amber' },
+  ]
+})
+
+function preview(page: Page) {
+  selected.value = page
+  editing.value = false
+  drawerOpen.value = true
+}
 
 async function load() {
   const url = endpoint.value
@@ -48,6 +77,12 @@ function edit(page?: Page) {
   title.value = page?.title ?? ''
   content.value = page?.content ?? ''
   editing.value = true
+  drawerOpen.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+  if (!selected.value) drawerOpen.value = false
 }
 
 async function save() {
@@ -83,7 +118,9 @@ async function remove(page: Page) {
     })
     if (url !== endpoint.value) return
     await del<void>(url + '/' + page.id)
+    if (url !== endpoint.value) return
     selected.value = undefined
+    drawerOpen.value = false
     await load()
   } catch (cause) {
     if (cause !== 'cancel' && cause !== 'close') {
@@ -99,59 +136,128 @@ watch(projectId, () => {
   tasks.value = []
   selected.value = undefined
   editing.value = false
+  drawerOpen.value = false
+  search.value = ''
   void load()
 }, { immediate: true })
 </script>
 
 <template>
-  <main v-loading="loading" class="project-pages">
-    <router-link :to="{ name: 'project', params: { projectId } }">返回项目</router-link>
-    <h1>项目文档</h1>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <section v-else>
-      <el-card shadow="never">
-        <h2>任务概览</h2>
-        <p>共 {{ tasks.length }} 项任务，{{ tasks.filter(task => task.status === 'DOING').length }} 项进行中，{{ tasks.filter(task => task.status === 'REVIEW').length }} 项待验收，{{ tasks.filter(task => task.status === 'DONE').length }} 项已完成。</p>
-      </el-card>
-      <el-card shadow="never">
-        <el-button v-if="session.isCreator" :disabled="editing || busy" type="primary" @click="edit()">新建文档</el-button>
-        <el-empty v-if="!pages.length && !editing && !loading" description="暂无项目文档" />
-        <ul v-if="pages.length">
-          <li v-for="page in pages" :key="page.id">
-            <el-button text :disabled="editing || busy" @click="selected = page">{{ page.title }}</el-button>
+  <section v-loading="loading" class="project-workspace project-pages">
+    <RouterLink class="back-button" :to="{ name: 'project', params: { projectId } }">返回</RouterLink>
+    <header class="pw-header">
+      <h1>项目文档与交付统计</h1>
+      <el-button v-if="session.isCreator" :icon="Plus" :disabled="busy || editing" type="primary" @click="edit()">新建文档</el-button>
+    </header>
+    <div v-if="error" class="docs-error">
+      <el-alert :title="error" type="error" :closable="false" />
+      <el-button :disabled="loading" @click="load">重试</el-button>
+    </div>
+    <template v-else-if="!loading || pages.length || tasks.length">
+      <section class="docs-overview" aria-labelledby="docs-overview-title">
+        <header class="pw-panel-head">
+          <h2 id="docs-overview-title">任务交付概览</h2>
+        </header>
+        <div class="pw-stats">
+          <div v-for="stat in taskStats" :key="stat.label" class="pw-stat">
+            <div class="docs-stat-label">
+              <span>{{ stat.label }}</span>
+              <el-icon class="docs-icon" :data-tone="stat.tone"><component :is="stat.icon" /></el-icon>
+            </div>
+            <strong>{{ stat.value }}</strong>
+            <small>{{ stat.detail }}</small>
+          </div>
+        </div>
+      </section>
+      <section class="pw-panel docs-library" aria-labelledby="docs-library-title">
+        <header class="pw-panel-head docs-library-head">
+          <div>
+            <h2 id="docs-library-title">项目知识库</h2>
+            <p class="pw-muted">共 {{ pages.length }} 份文档</p>
+          </div>
+          <el-input v-model="search" class="docs-search" :prefix-icon="Search" placeholder="搜索文档标题" aria-label="搜索文档标题" clearable />
+        </header>
+        <el-empty v-if="!visiblePages.length" :image-size="84" :description="search.trim() ? '没有匹配的文档' : '暂无项目文档'" />
+        <ul v-else class="docs-list">
+          <li v-for="page in visiblePages" :key="page.id" class="docs-row">
+            <button type="button" class="docs-entry" :disabled="busy || editing" @click="preview(page)">
+              <el-icon class="docs-icon"><Document /></el-icon>
+              <span>
+                <strong>{{ page.title }}</strong>
+                <small v-if="page.content.trim()" class="pw-muted">{{ page.content.trim() }}</small>
+              </span>
+              <span class="docs-preview">预览</span>
+            </button>
           </li>
         </ul>
+      </section>
+    </template>
+
+    <el-drawer v-model="drawerOpen" size="min(100%, 680px)"
+      :title="editing ? (selected ? '编辑文档' : '新建文档') : '文档预览'"
+      :close-on-click-modal="!editing && !busy" :close-on-press-escape="!busy"
+      :show-close="!busy" @close="editing = false">
         <el-form v-if="editing" label-position="top" @submit.prevent="save">
-          <el-form-item label="标题">
+          <el-form-item label="标题" required>
             <el-input v-model="title" maxlength="120" :disabled="busy" />
           </el-form-item>
           <el-form-item label="正文">
             <el-input v-model="content" type="textarea" :rows="10" maxlength="16000" :disabled="busy" />
           </el-form-item>
           <el-button type="primary" native-type="submit" :loading="busy" :disabled="!title.trim()">保存</el-button>
-          <el-button :disabled="busy" @click="editing = false">取消</el-button>
+          <el-button :disabled="busy" @click="cancelEdit">取消</el-button>
         </el-form>
         <article v-else-if="selected">
           <h2>{{ selected.title }}</h2>
-          <p class="page-content">{{ selected.content }}</p>
+          <p class="page-content">{{ selected.content || '暂无正文' }}</p>
           <template v-if="session.isCreator">
             <el-button :disabled="busy" @click="edit(selected)">编辑</el-button>
             <el-button type="danger" plain :loading="busy" @click="remove(selected)">删除</el-button>
           </template>
         </article>
-      </el-card>
-    </section>
-  </main>
+    </el-drawer>
+  </section>
 </template>
 
 <style scoped>
-.project-pages section {
+.project-pages { min-height: 200px; }
+.docs-overview { display: grid; gap: 12px; }
+.docs-error { display: flex; align-items: center; gap: 12px; }
+.docs-stat-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; }
+.docs-icon { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 9px; background: var(--pw-tint); color: var(--pw-accent); font-size: 18px; }
+.docs-icon[data-tone='blue'] { background: color-mix(in srgb, #0284c7 12%, var(--pw-card)); color: #0284c7; }
+.docs-icon[data-tone='green'] { background: color-mix(in srgb, #059669 12%, var(--pw-card)); color: #059669; }
+.docs-icon[data-tone='amber'] { background: color-mix(in srgb, #d97706 12%, var(--pw-card)); color: #d97706; }
+.docs-library-head { padding: 18px 20px; border-bottom: 1px solid var(--pw-border); }
+.docs-library-head p { margin: 4px 0 0; }
+.docs-search { width: min(100%, 300px); }
+.docs-list { padding: 0; margin: 0; list-style: none; }
+.docs-row + .docs-row { border-top: 1px solid var(--pw-border); }
+.docs-entry {
   display: grid;
-  gap: 16px;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  padding: 15px 20px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
 }
+.docs-row:last-child .docs-entry { border-radius: 0 0 14px 14px; }
+.docs-entry:hover:not(:disabled) { background: var(--pw-tint); }
+.docs-entry:focus-visible { outline: 2px solid var(--pw-accent); outline-offset: -2px; }
+.docs-entry:disabled { cursor: default; }
+.docs-entry strong { display: block; overflow-wrap: anywhere; font-size: 14px; }
+.docs-entry small { display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.docs-preview { color: var(--pw-accent); font-size: 13px; font-weight: 600; }
 
 .page-content {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  line-height: 1.7;
 }
 </style>
