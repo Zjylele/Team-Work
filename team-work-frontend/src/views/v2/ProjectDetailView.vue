@@ -77,6 +77,8 @@ const newTaskStatus = ref<TaskStatus>('TODO')
 const creatingTask = ref(false)
 const stayOnBoard = ref(false)
 const stages = ref<Stage[]>([])
+const stageNameDrafts = ref<Record<number, string>>({})
+const renamingStages = reactive(new Set<number>())
 const tasks = ref<Task[]>([])
 const overdueOnly = ref(false)
 const mode = ref<'list' | 'board' | 'stage'>('stage')
@@ -166,6 +168,7 @@ async function load(resetView = false) {
     project.value = {}
     projectName.value = ''
     stages.value = []
+    stageNameDrafts.value = {}
     tasks.value = []
     projectMembers.value = []
     fieldDialog.value = false
@@ -204,8 +207,44 @@ async function load(resetView = false) {
 }
 
 async function setVisibility(value: 'SHARED'|'PRIVATE') { try { await projectApi.setVisibility(projectId.value, value); project.value = {...project.value, visibility:value}; ElMessage.success('项目可见范围已更新') } catch(e) { ElMessage.error(e instanceof ApiError ? e.message : '无法更新可见范围') } }
-async function createSavedView() { try { const {value} = await ElMessageBox.prompt('视图名称','保存当前视图'); const scope=await ElMessageBox.prompt('输入 PERSONAL 或 SHARED','视图范围',{inputValue:'PERSONAL',inputValidator:v=>['PERSONAL','SHARED'].includes(v.toUpperCase())||'请输入 PERSONAL 或 SHARED'}); const view=await projectApi.saveView(projectId.value,{name:value.trim(),scope:scope.value.toUpperCase() as 'PERSONAL'|'SHARED',configJson:JSON.stringify({...filters,mode:mode.value})}); sharedViews.value.push(view); selectedServerView.value = view.id; ElMessage.success('视图已保存') } catch(e) { if(e !== 'cancel' && e !== 'close') ElMessage.error(e instanceof ApiError ? e.message : '保存视图失败') } }
-function applyServerView(id:number) { const view=sharedViews.value.find(v=>v.id===id); if(!view) return; try { const cfg=JSON.parse(view.configJson); Object.assign(filters,{search:cfg.search||'',status:cfg.status||'',priority:cfg.priority||''}); if(['list','board','stage'].includes(cfg.mode)) mode.value=cfg.mode } catch { ElMessage.error('视图配置无效') } }
+async function createSavedView() {
+  try {
+    const { value: name } = await ElMessageBox.prompt('视图名称', '保存当前视图')
+    const { value: scope } = await ElMessageBox.prompt('输入 PERSONAL 或 SHARED', '视图范围', {
+      inputValue: 'PERSONAL',
+      inputValidator: value => ['PERSONAL', 'SHARED'].includes(value.toUpperCase()) || '请输入 PERSONAL 或 SHARED',
+    })
+    const view = await projectApi.saveView(projectId.value, {
+      name: name.trim(),
+      scope: scope.toUpperCase() as 'PERSONAL' | 'SHARED',
+      configJson: JSON.stringify({ ...filters, mode: mode.value, overdueOnly: overdueOnly.value }),
+    })
+    sharedViews.value.push(view)
+    selectedServerView.value = view.id
+    ElMessage.success('视图已保存')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error instanceof ApiError ? error.message : '保存视图失败')
+    }
+  }
+}
+
+function applyServerView(id: number) {
+  const view = sharedViews.value.find(item => item.id === id)
+  if (!view) return
+  try {
+    const config = JSON.parse(view.configJson)
+    Object.assign(filters, {
+      search: config.search || '',
+      status: config.status || '',
+      priority: config.priority || '',
+    })
+    overdueOnly.value = config.overdueOnly === true
+    if (['list', 'board', 'stage'].includes(config.mode)) mode.value = config.mode
+  } catch {
+    ElMessage.error('视图配置无效')
+  }
+}
 async function deleteServerView() { const view=sharedViews.value.find(v=>v.id===selectedServerView.value); if(!view) return; try { await ElMessageBox.confirm(`删除视图“${view.name}”？`,'删除视图'); await projectApi.removeView(projectId.value,view.id); sharedViews.value=sharedViews.value.filter(v=>v.id!==view.id); selectedServerView.value=undefined; if (defaultView.value === view.id) { localStorage.removeItem(defaultViewKey.value); defaultView.value = undefined }; ElMessage.success('视图已删除') } catch(e) { if(e!=='cancel'&&e!=='close') ElMessage.error(e instanceof ApiError?e.message:'删除视图失败') } }
 function openFieldDialog() {
   Object.assign(fieldForm, { name: '', type: newFieldType.value, options: '' })
@@ -279,12 +318,31 @@ async function addStage() {
   }
 }
 
-async function renameStage(stage: Stage) {
+async function renameStage(stage: Stage, draft: string) {
+  if (renamingStages.has(stage.id)) return
+
+  const name = draft.trim()
+  if (!name || name === stage.name) {
+    delete stageNameDrafts.value[stage.id]
+    if (!name) ElMessage.error('请填写阶段名称')
+    return
+  }
+
+  const id = projectId.value
+  renamingStages.add(stage.id)
   try {
-    await projectApi.updateStage(stage.id, { name: stage.name })
+    const updated = await projectApi.updateStage(stage.id, { name })
+    if (id !== projectId.value) return
+    const currentStage = stages.value.find(item => item.id === updated.id)
+    if (currentStage) currentStage.name = updated.name
     ElMessage.success('阶段已更新')
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法更新阶段')
+    if (id === projectId.value) {
+      ElMessage.error(error instanceof ApiError ? error.message : '无法更新阶段')
+    }
+  } finally {
+    if (id === projectId.value) delete stageNameDrafts.value[stage.id]
+    renamingStages.delete(stage.id)
   }
 }
 
@@ -483,10 +541,17 @@ async function removeProject() {
           <ul v-else><li v-for="stage in stages" :key="stage.id">{{ stage.name }}</li></ul>
     <div v-if="canMaintain" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
       <div v-for="stage in stages" :key="stage.id" class="stage-row">
-        <el-input v-model="stage.name" size="small" @change="renameStage(stage)" />
-        <el-button size="small" @click="moveStage(stage, -1)">上移</el-button>
-        <el-button size="small" @click="moveStage(stage, 1)">下移</el-button>
-        <el-button size="small" @click="removeStage(stage)">删除空阶段</el-button>
+        <el-input
+          :model-value="stageNameDrafts[stage.id] ?? stage.name"
+          size="small"
+          maxlength="64"
+          :disabled="renamingStages.has(stage.id)"
+          @update:model-value="stageNameDrafts[stage.id] = $event"
+          @change="renameStage(stage, $event)"
+        />
+        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="moveStage(stage, -1)">上移</el-button>
+        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="moveStage(stage, 1)">下移</el-button>
+        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="removeStage(stage)">删除空阶段</el-button>
       </div>
     </div>
 

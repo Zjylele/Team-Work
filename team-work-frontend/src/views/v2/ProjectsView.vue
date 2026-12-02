@@ -62,7 +62,9 @@ onMounted(load)
         role="button"
         tabindex="0"
         @click="router.push(`/projects/${project.id}`)"
-        @keydown.enter="router.push(`/projects/${project.id}`)"
+        @keydown.enter.self="router.push(`/projects/${project.id}`)"
+        @keydown.space.self.prevent
+        @keyup.space.self.prevent="router.push(`/projects/${project.id}`)"
       >
         <div class="project-heading">
           <span class="project-icon"><el-icon><Folder /></el-icon></span>
@@ -79,7 +81,6 @@ onMounted(load)
             link
             aria-label="重命名项目"
             @click.stop="rename(project)"
-            @keydown.enter.stop
           >
             重命名
           </el-button>
