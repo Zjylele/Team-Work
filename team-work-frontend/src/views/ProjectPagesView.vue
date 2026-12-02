@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { getCalendarContext, isOverdue } from '../api/calendarContext'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheck, Clock, Document, List, Plus, Search, Warning } from '@element-plus/icons-vue'
@@ -30,23 +31,26 @@ const title = ref('')
 const content = ref('')
 const search = ref('')
 const drawerOpen = ref(false)
+const teamToday = ref<string>()
+const calendarFailed = ref(false)
 
 const visiblePages = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return pages.value.filter(page => page.title.toLocaleLowerCase().includes(query))
 })
 const taskStats = computed(() => {
-  const today = new Date().toLocaleDateString('sv-SE')
   const done = tasks.value.filter(task => task.status === 'DONE').length
   const doing = tasks.value.filter(task => task.status === 'DOING').length
   const review = tasks.value.filter(task => task.status === 'REVIEW').length
-  const overdue = tasks.value.filter(task => task.status !== 'DONE' && task.dueDate && task.dueDate < today).length
+  const overdue = teamToday.value
+    ? tasks.value.filter(task => isOverdue(task, teamToday.value)).length
+    : '—'
   const rate = tasks.value.length ? Math.round(done / tasks.value.length * 100) : 0
   return [
     { label: '总任务数', value: tasks.value.length, detail: `${tasks.value.length - done - doing - review} 项待开始`, icon: List, tone: 'indigo' },
     { label: '进行中 / 待验收', value: `${doing} / ${review}`, detail: `${doing + review} 项正在流转`, icon: Clock, tone: 'blue' },
     { label: '已完成交付', value: done, detail: `任务完成率 ${rate}%`, icon: CircleCheck, tone: 'green' },
-    { label: '逾期未完成', value: overdue, detail: '按任务截止日期统计', icon: Warning, tone: 'amber' },
+    { label: '逾期未完成', value: overdue, detail: teamToday.value ? '按团队日期统计' : calendarFailed.value ? '无法获取团队日期' : '正在获取团队日期', icon: Warning, tone: 'amber' },
   ]
 })
 
@@ -130,6 +134,14 @@ async function remove(page: Page) {
     busy.value = false
   }
 }
+
+onMounted(async () => {
+  try {
+    teamToday.value = (await getCalendarContext()).today
+  } catch {
+    calendarFailed.value = true
+  }
+})
 
 watch(projectId, () => {
   pages.value = []

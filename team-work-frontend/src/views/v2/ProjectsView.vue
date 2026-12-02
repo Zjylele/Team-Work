@@ -68,7 +68,7 @@ onMounted(async () => { try { templates.value = await projectApi.templates() } c
       <el-button v-if="session.isCreator" type="primary" @click="dialog = true">新建项目</el-button>
     </header>
 
-    <div v-if="projects.length" class="v2-grid-projects v2-stagger">
+    <div v-if="projects.length" class="project-cards v2-stagger">
       <div
         v-for="project in projects"
         :key="project.id"
@@ -78,19 +78,26 @@ onMounted(async () => { try { templates.value = await projectApi.templates() } c
         @click="router.push(`/projects/${project.id}`)"
         @keydown.enter="router.push(`/projects/${project.id}`)"
       >
-        <span class="project-icon"><el-icon><Folder /></el-icon></span>
-        <strong>{{ project.name }}</strong>
-        <el-tag size="small">{{ project.visibility === 'PRIVATE' ? '私人' : '共享' }}</el-tag>
-        <el-tag v-if="project.role" size="small" type="info">{{ project.role }}</el-tag>
-        <el-button
-          v-if="session.isCreator"
-          link
-          aria-label="重命名项目"
-          @click.stop="rename(project)"
-          @keydown.enter.stop
-        >
-          重命名
-        </el-button>
+        <div class="project-heading">
+          <span class="project-icon"><el-icon><Folder /></el-icon></span>
+          <strong>{{ project.name }}</strong>
+        </div>
+        <div class="project-footer">
+          <div class="project-properties">
+            <el-tag size="small">{{ project.visibility === 'PRIVATE' ? '私人' : '共享' }}</el-tag>
+            <el-tag v-if="project.role" size="small" type="info">{{ project.role }}</el-tag>
+          </div>
+          <el-button
+            v-if="session.isCreator"
+            class="project-rename"
+            link
+            aria-label="重命名项目"
+            @click.stop="rename(project)"
+            @keydown.enter.stop
+          >
+            重命名
+          </el-button>
+        </div>
       </div>
     </div>
     <div v-else class="v2-empty">还没有项目</div>
@@ -112,8 +119,50 @@ onMounted(async () => { try { templates.value = await projectApi.templates() } c
 </template>
 
 <style scoped>
-.v2-grid-projects { grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr)); }
-.v2-project-tile { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 14px; }
-.v2-project-tile strong { flex: 1; overflow-wrap: anywhere; }
+.project-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.v2-project-tile {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.project-heading {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.project-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-footer,
+.project-properties {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-rename {
+  margin-inline-start: auto;
+}
+
 .project-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; background: #eaf1ff; border-radius: 7px; }
 </style>

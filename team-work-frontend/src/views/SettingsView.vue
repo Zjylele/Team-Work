@@ -14,9 +14,7 @@ const password = reactive({ oldPassword: '', newPassword: '' })
 async function saveName() {
   try {
     const result = await profileApi.updateDisplayName(displayName.value)
-    if (session.account) {
-      session.account.displayName = result.displayName
-    }
+    session.setDisplayName(result.displayName)
     ElMessage.success('显示名已更新')
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '无法更新显示名')
