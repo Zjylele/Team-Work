@@ -109,6 +109,15 @@ export const useSessionStore = defineStore('session', () => {
     team.value = await teamApi.regenerateInvite()
   }
 
+  function setDisplayName(displayName: string) {
+    if (!account.value) return
+    const accountId = account.value.id
+    account.value.displayName = displayName
+    members.value = members.value.map(member =>
+      member.id === accountId ? { ...member, displayName } : member,
+    )
+  }
+
   function rememberPerson(person: TeamMemberView) {
     if (members.value.some((item) => item.id === person.id)) {
       return
@@ -132,6 +141,7 @@ export const useSessionStore = defineStore('session', () => {
     createTeam,
     joinTeam,
     regenerateInvite,
+    setDisplayName,
     rememberPerson,
   }
 })
