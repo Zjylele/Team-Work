@@ -24,6 +24,10 @@ const sharedViews = ref<{id:number;name:string;scope:'PERSONAL'|'SHARED';configJ
 const projectFields = ref<{id:number;name:string;type:'TEXT'|'SINGLE_SELECT'|'DATE';required:boolean;visible:boolean;sortOrder:number}[]>([])
 const selectedServerView = ref<number | undefined>()
 const newFieldType = ref<'TEXT'|'SINGLE_SELECT'|'DATE'>('TEXT')
+const fieldDialog = ref(false)
+const fieldSaving = ref(false)
+const fieldError = ref('')
+const fieldForm = reactive({ name: '', type: newFieldType.value, options: '' })
 const memberToAdd = ref<number>()
 const projectMembers = ref<{accountId:number;displayName:string;role:'OWNER'|'ADMIN'|'MEMBER'|'VIEWER'}[]>([])
 const settingsOpen = ref(false)
@@ -137,7 +141,7 @@ function rememberFromTasks() {
   }
 }
 
-async function load() {
+async function load(initializeView = false) {
   try {
     const id = projectId.value
     const [projects, nextStages, nextTasks] = await Promise.all([projectApi.list(), projectApi.stages(id), taskApi.list(id)])
@@ -148,10 +152,12 @@ async function load() {
     try { projectFields.value = await projectApi.fields(id) } catch { projectFields.value = [] }
     try { projectMembers.value = await projectApi.members(id) } catch { projectMembers.value = [] }
     if (id !== projectId.value) return
-    defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
-    selectedServerView.value = sharedViews.value.find(view => view.id === defaultView.value)?.id
-    mode.value = 'board'
-    if (selectedServerView.value) applyServerView(selectedServerView.value)
+    if (initializeView) {
+      defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
+      selectedServerView.value = sharedViews.value.find(view => view.id === defaultView.value)?.id
+      mode.value = 'board'
+      if (selectedServerView.value) applyServerView(selectedServerView.value)
+    }
     stages.value = nextStages
     tasks.value = nextTasks
     rememberFromTasks()
@@ -164,7 +170,56 @@ async function setVisibility(value: 'SHARED'|'PRIVATE') { try { await projectApi
 async function createSavedView() { try { const {value} = await ElMessageBox.prompt('视图名称','保存当前视图'); const scope=await ElMessageBox.prompt('输入 PERSONAL 或 SHARED','视图范围',{inputValue:'PERSONAL',inputValidator:v=>['PERSONAL','SHARED'].includes(v.toUpperCase())||'请输入 PERSONAL 或 SHARED'}); const view=await projectApi.saveView(projectId.value,{name:value.trim(),scope:scope.value.toUpperCase() as 'PERSONAL'|'SHARED',configJson:JSON.stringify({...filters,mode:mode.value})}); sharedViews.value.push(view); selectedServerView.value = view.id; ElMessage.success('视图已保存') } catch(e) { if(e !== 'cancel' && e !== 'close') ElMessage.error(e instanceof ApiError ? e.message : '保存视图失败') } }
 function applyServerView(id:number) { const view=sharedViews.value.find(v=>v.id===id); if(!view) return; try { const cfg=JSON.parse(view.configJson); Object.assign(filters,{search:cfg.search||'',status:cfg.status||'',priority:cfg.priority||''}); if(['list','board','stage'].includes(cfg.mode)) mode.value=cfg.mode } catch { ElMessage.error('视图配置无效') } }
 async function deleteServerView() { const view=sharedViews.value.find(v=>v.id===selectedServerView.value); if(!view) return; try { await ElMessageBox.confirm(`删除视图“${view.name}”？`,'删除视图'); await projectApi.removeView(projectId.value,view.id); sharedViews.value=sharedViews.value.filter(v=>v.id!==view.id); selectedServerView.value=undefined; if (defaultView.value === view.id) { localStorage.removeItem(defaultViewKey.value); defaultView.value = undefined }; ElMessage.success('视图已删除') } catch(e) { if(e!=='cancel'&&e!=='close') ElMessage.error(e instanceof ApiError?e.message:'删除视图失败') } }
-async function addProjectField() { try { const {value}=await ElMessageBox.prompt('字段名称','添加项目字段'); const field=await projectApi.addField(projectId.value,{name:value.trim(),type:newFieldType.value}); projectFields.value.push(field); ElMessage.success('字段已添加') } catch(e) { if(e !== 'cancel' && e !== 'close') ElMessage.error(e instanceof ApiError ? e.message : '无法添加字段') } }
+function openFieldDialog() {
+  Object.assign(fieldForm, { name: '', type: newFieldType.value, options: '' })
+  fieldError.value = ''
+  fieldDialog.value = true
+}
+
+async function addProjectField() {
+  if (fieldSaving.value) return
+
+  const name = fieldForm.name.trim()
+  const type = fieldForm.type
+  fieldError.value = ''
+  if (!name || name.length > 64) {
+    fieldError.value = '字段名称必须为 1 到 64 个字符'
+    return
+  }
+
+  let options: { label: string }[] | undefined
+  if (type === 'SINGLE_SELECT') {
+    const labels = fieldForm.options.split(/\r?\n/).map(label => label.trim()).filter(Boolean)
+    if (!labels.length || labels.length > 50) {
+      fieldError.value = '请填写 1 到 50 个非空选项'
+      return
+    }
+    if (labels.some(label => label.length > 64)) {
+      fieldError.value = '每个选项最多 64 个字符'
+      return
+    }
+    if (new Set(labels).size !== labels.length) {
+      fieldError.value = '选项不可重复'
+      return
+    }
+    options = labels.map(label => ({ label }))
+  }
+
+  const id = projectId.value
+  fieldSaving.value = true
+  try {
+    const field = await projectApi.addField(id, { name, type, options })
+    if (id !== projectId.value) return
+    projectFields.value.push(field)
+    fieldDialog.value = false
+    ElMessage.success('字段已添加')
+  } catch (error) {
+    if (id === projectId.value) fieldError.value = error instanceof ApiError ? error.message : '无法添加字段'
+  } finally {
+    fieldSaving.value = false
+  }
+}
+
 async function changeMemberRole(accountId:number, role:'OWNER'|'ADMIN'|'MEMBER'|'VIEWER') { try { await projectApi.setMemberRole(projectId.value,accountId,role); projectMembers.value=await projectApi.members(projectId.value); ElMessage.success('成员角色已更新') } catch(e) { ElMessage.error(e instanceof ApiError?e.message:'无法更新成员角色') } }
 async function addMember() { if(!memberToAdd.value)return; try { await projectApi.setMemberRole(projectId.value,memberToAdd.value,'MEMBER');projectMembers.value=await projectApi.members(projectId.value);memberToAdd.value=undefined;ElMessage.success('成员已加入项目') } catch(e) { ElMessage.error(e instanceof ApiError?e.message:'无法添加成员') } }
 
@@ -250,10 +305,10 @@ async function createTask() {
   }
 }
 
-watch(projectId, load)
+watch(projectId, () => { void load(true) })
 const teamToday = ref<string>()
 onMounted(() => {
-  void load()
+  void load(true)
   void getCalendarContext().then(context => { teamToday.value = context.today }).catch(() => { teamToday.value = undefined })
 })
 const deleting = ref(false)
@@ -353,7 +408,7 @@ async function removeProject() {
         </el-tab-pane>
         <el-tab-pane label="自定义字段" name="fields">
     <section class="v2-card" style="padding:12px;margin:12px 0" aria-label="项目自定义字段">
-      <strong>项目字段</strong><el-select v-if="project.role === 'OWNER' || project.role === 'ADMIN'" v-model="newFieldType" size="small" style="width:150px;margin-left:8px"><el-option label="文本" value="TEXT"/><el-option label="单选" value="SINGLE_SELECT"/><el-option label="日期" value="DATE"/></el-select><el-button v-if="project.role === 'OWNER' || project.role === 'ADMIN'" link @click="addProjectField">添加字段</el-button>
+      <strong>项目字段</strong><el-select v-if="project.role === 'OWNER' || project.role === 'ADMIN'" v-model="newFieldType" size="small" style="width:150px;margin-left:8px"><el-option label="文本" value="TEXT"/><el-option label="单选" value="SINGLE_SELECT"/><el-option label="日期" value="DATE"/></el-select><el-button v-if="project.role === 'OWNER' || project.role === 'ADMIN'" link @click="openFieldDialog">添加字段</el-button>
       <el-tag v-for="field in projectFields" :key="field.id" style="margin:6px">{{ field.name }} · {{ field.type }}</el-tag>
     </section>
         </el-tab-pane>
@@ -460,6 +515,24 @@ async function removeProject() {
       </section>
       <p v-if="!boardColumns.length" class="column-empty">暂无阶段</p>
     </div>
+
+    <el-dialog v-model="fieldDialog" append-to-body title="添加项目字段" width="420px"
+      :show-close="!fieldSaving" :close-on-click-modal="false" :close-on-press-escape="!fieldSaving">
+      <el-form label-position="top" :disabled="fieldSaving" @submit.prevent="addProjectField">
+        <el-form-item label="字段名称" for="project-field-name">
+          <el-input id="project-field-name" v-model="fieldForm.name" maxlength="64" />
+        </el-form-item>
+        <el-form-item v-if="fieldForm.type === 'SINGLE_SELECT'" label="选项" for="project-field-options">
+          <el-input id="project-field-options" v-model="fieldForm.options" type="textarea" :rows="4"
+            placeholder="每行填写一个选项，最多 50 项" />
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="fieldError" :title="fieldError" type="error" :closable="false" />
+      <template #footer>
+        <el-button :disabled="fieldSaving" @click="fieldDialog = false">取消</el-button>
+        <el-button type="primary" :loading="fieldSaving" @click="addProjectField">保存</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="stageDialog" append-to-body title="添加阶段" width="360px">
       <el-input v-model="stageName" placeholder="阶段名称" />
