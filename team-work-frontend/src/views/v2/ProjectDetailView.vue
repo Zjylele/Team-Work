@@ -20,6 +20,7 @@ const session = useSessionStore()
 const projectId = computed(() => Number(route.params.projectId))
 const projectName = ref('')
 const project = ref<{visibility?: 'SHARED'|'PRIVATE'; role?: string}>({})
+const canMaintain = computed(() => Boolean(project.value.role && project.value.role !== 'VIEWER' && session.isCreator))
 const sharedViews = ref<{id:number;name:string;scope:'PERSONAL'|'SHARED';configJson:string}[]>([])
 const projectFields = ref<{id:number;name:string;type:'TEXT'|'SINGLE_SELECT'|'DATE';required:boolean;visible:boolean;sortOrder:number}[]>([])
 const selectedServerView = ref<number | undefined>()
@@ -74,11 +75,13 @@ function dropTask(event: DragEvent, target: number | TaskStatus) {
 
 const newTaskStatus = ref<TaskStatus>('TODO')
 const creatingTask = ref(false)
+const stayOnBoard = ref(false)
 const stages = ref<Stage[]>([])
 const tasks = ref<Task[]>([])
 const overdueOnly = ref(false)
-const mode = ref<'list' | 'board' | 'stage'>('board')
+const mode = ref<'list' | 'board' | 'stage'>('stage')
 const stageDialog = ref(false)
+const addingStage = ref(false)
 const taskDialog = ref(false)
 const stageName = ref('')
 const taskForm = reactive({
@@ -95,6 +98,20 @@ const taskForm = reactive({
 const filterStorageKey = computed(() => 'team-work:task-views:' + session.account?.id + ':' + projectId.value)
 const { filters } =
   useTaskFilters(filterStorageKey)
+const showAdvancedFilters = ref(false)
+const hasAdvancedFilters = computed(() => Boolean(
+  filters.status || filters.priority || overdueOnly.value,
+))
+const assignableMembers = computed(() => session.members.filter(person => {
+  const role = projectMembers.value.find(member => member.accountId === person.id)?.role
+  return role !== 'VIEWER' && (project.value.visibility !== 'PRIVATE' || role || person.id === session.account?.id)
+}))
+
+watch(filterStorageKey, () => {
+  overdueOnly.value = false
+  showAdvancedFilters.value = false
+})
+
 const filteredTasks = computed(() => {
   const search = filters.search.trim().toLowerCase()
   return tasks.value.filter((task) =>
@@ -141,28 +158,48 @@ function rememberFromTasks() {
   }
 }
 
-async function load(initializeView = false) {
+let loadVersion = 0
+async function load(resetView = false) {
+  const version = ++loadVersion
+  const id = projectId.value
+  if (resetView) {
+    project.value = {}
+    projectName.value = ''
+    stages.value = []
+    tasks.value = []
+    projectMembers.value = []
+    fieldDialog.value = false
+    settingsOpen.value = false
+    stageDialog.value = false
+    taskDialog.value = false
+    stageName.value = ''
+    memberToAdd.value = undefined
+  }
   try {
-    const id = projectId.value
-    const [projects, nextStages, nextTasks] = await Promise.all([projectApi.list(), projectApi.stages(id), taskApi.list(id)])
-    if (id !== projectId.value) return
-    project.value = projects.find((item) => item.id === id) ?? {}
-    projectName.value = projects.find((item) => item.id === id)?.name ?? ''
-    try { sharedViews.value = await projectApi.views(id) } catch { sharedViews.value = [] }
-    try { projectFields.value = await projectApi.fields(id) } catch { projectFields.value = [] }
-    try { projectMembers.value = await projectApi.members(id) } catch { projectMembers.value = [] }
-    if (id !== projectId.value) return
-    if (initializeView) {
+    const [projects, nextStages, nextTasks, views, fields, members] = await Promise.all([
+      projectApi.list(), projectApi.stages(id), taskApi.list(id),
+      projectApi.views(id).catch(() => []),
+      projectApi.fields(id).catch(() => []),
+      projectApi.members(id).catch(() => []),
+    ])
+    if (version !== loadVersion) return
+    const current = projects.find(item => item.id === id)
+    project.value = current ?? {}
+    projectName.value = current?.name ?? ''
+    sharedViews.value = views
+    projectFields.value = fields
+    projectMembers.value = members
+    if (resetView) {
       defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
-      selectedServerView.value = sharedViews.value.find(view => view.id === defaultView.value)?.id
-      mode.value = 'board'
+      selectedServerView.value = views.find(view => view.id === defaultView.value)?.id
+      mode.value = 'stage'
       if (selectedServerView.value) applyServerView(selectedServerView.value)
     }
     stages.value = nextStages
     tasks.value = nextTasks
     rememberFromTasks()
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法加载项目')
+    if (version === loadVersion) ElMessage.error(error instanceof ApiError ? error.message : '无法加载项目')
   }
 }
 
@@ -224,13 +261,21 @@ async function changeMemberRole(accountId:number, role:'OWNER'|'ADMIN'|'MEMBER'|
 async function addMember() { if(!memberToAdd.value)return; try { await projectApi.setMemberRole(projectId.value,memberToAdd.value,'MEMBER');projectMembers.value=await projectApi.members(projectId.value);memberToAdd.value=undefined;ElMessage.success('成员已加入项目') } catch(e) { ElMessage.error(e instanceof ApiError?e.message:'无法添加成员') } }
 
 async function addStage() {
+  const name = stageName.value.trim()
+  if (!name || addingStage.value) return
+  const id = projectId.value
+  addingStage.value = true
   try {
-    await projectApi.addStage(projectId.value, stageName.value)
+    const stage = await projectApi.addStage(id, name)
+    if (id !== projectId.value) return
+    stages.value.push(stage)
     stageDialog.value = false
     stageName.value = ''
-    await load()
+    ElMessage.success('阶段已添加')
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '无法添加阶段')
+  } finally {
+    addingStage.value = false
   }
 }
 
@@ -261,7 +306,12 @@ async function removeStage(stage: Stage) {
   }
 }
 
-function openTaskDialog(stageId = stages.value[0]?.id, status: TaskStatus = 'TODO') {
+function openTaskDialog(stageId = stages.value[0]?.id, status: TaskStatus = 'TODO', keepBoard = false) {
+  if (!stageId) {
+    stageDialog.value = true
+    return
+  }
+  stayOnBoard.value = keepBoard
   newTaskStatus.value = status
   taskForm.title = ''
   taskForm.priority = 'NONE'
@@ -280,14 +330,19 @@ async function createTask() {
   if (!session.membersFromApi && taskForm.assigneeInput) {
     assigneeId = Number(taskForm.assigneeInput)
   }
+  if (!taskForm.title.trim()) {
+    ElMessage.error('请填写任务标题')
+    return
+  }
   if (!assigneeId || !taskForm.stageId) {
     ElMessage.error('请指定负责人和阶段')
     return
   }
+  const id = projectId.value
   creatingTask.value = true
   try {
-    const created = await taskApi.create(projectId.value, {
-      title: taskForm.title,
+    const created = await taskApi.create(id, {
+      title: taskForm.title.trim(),
       priority: taskForm.priority,
       startDate: taskForm.startDate,
       dueDate: taskForm.dueDate,
@@ -295,9 +350,16 @@ async function createTask() {
       assigneeId,
       stageId: taskForm.stageId,
     })
+    if (id !== projectId.value) return
+    tasks.value.push(created)
     taskDialog.value = false
     await moveTask(created, newTaskStatus.value)
-    await router.push(`/tasks/${created.id}`)
+    if (id !== projectId.value) return
+    if (stayOnBoard.value) {
+      ElMessage.success('任务已创建')
+    } else {
+      await router.push(`/tasks/${created.id}`)
+    }
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '无法创建任务')
   } finally {
@@ -305,10 +367,9 @@ async function createTask() {
   }
 }
 
-watch(projectId, () => { void load(true) })
+watch(projectId, () => void load(true), { immediate: true })
 const teamToday = ref<string>()
 onMounted(() => {
-  void load(true)
   void getCalendarContext().then(context => { teamToday.value = context.today }).catch(() => { teamToday.value = undefined })
 })
 const deleting = ref(false)
@@ -350,16 +411,35 @@ async function removeProject() {
           <span v-if="projectMembers.length > 4" class="avatar">+{{ projectMembers.length - 4 }}</span>
         </button>
         <el-button @click="openSettings('stages')">⚙ 项目设置</el-button>
-        <el-button v-if="session.isCreator" type="primary" @click="openTaskDialog()">＋ 新建任务</el-button>
+        <el-button v-if="canMaintain && tasks.length && stages.length" type="primary" @click="openTaskDialog()">＋ 新建任务</el-button>
       </div>
     </header>
 
+    <section v-if="canMaintain && !tasks.length" class="project-setup v2-card" aria-label="继续录入项目">
+      <div>
+        <h2>{{ stages.length ? '录入首项任务' : '为项目添加阶段' }}</h2>
+        <p>{{ stages.length ? '选择一个阶段，写明任务目标和负责人。' : '先建一个能承接近期工作的阶段。需要分派给他人时，可以先添加协作成员。' }}</p>
+      </div>
+      <div class="actions">
+        <el-button v-if="project.role === 'OWNER'" @click="openSettings('members')">添加协作成员</el-button>
+        <el-button v-if="stages.length" type="primary" @click="openTaskDialog(undefined, 'TODO', true)">新建首项任务</el-button>
+        <el-button v-else type="primary" @click="stageDialog = true">添加阶段</el-button>
+      </div>
+    </section>
+
     <nav class="project-views" aria-label="项目视图">
-      <button v-for="view in [{ key: 'board', label: '状态看板' }, { key: 'list', label: '列表' }, { key: 'stage', label: '阶段看板' }] as const"
+      <button v-for="view in [{ key: 'stage', label: '阶段看板' }, { key: 'board', label: '状态看板' }, { key: 'list', label: '列表' }] as const"
         :key="view.key" type="button" :aria-pressed="mode === view.key" @click="mode = view.key">{{ view.label }}</button>
       <router-link :to="{ name: 'project-timeline', params: { projectId } }">时间线与里程碑</router-link>
-      <router-link :to="{ name: 'project-pages', params: { projectId } }">文档与统计</router-link>
-      <router-link :to="{ name: 'project-operations', params: { projectId } }">工时与审批</router-link>
+      <el-dropdown trigger="click" @command="router.push({ name: $event, params: { projectId } })">
+        <el-button>更多</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="project-pages">文档与统计</el-dropdown-item>
+            <el-dropdown-item command="project-operations">工时与审批</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </nav>
 
     <section v-if="mode === 'list'" class="review-panel" aria-label="项目概况">
@@ -375,8 +455,13 @@ async function removeProject() {
       </div>
     </section>
 
-    <div class="task-filters">
+    <div v-if="tasks.length || mode === 'list'" class="task-filters">
       <el-input v-model="filters.search" aria-label="搜索任务" placeholder="搜索任务、说明或负责人" clearable />
+      <el-button :aria-expanded="showAdvancedFilters" aria-controls="project-task-filters" @click="showAdvancedFilters = !showAdvancedFilters">
+        {{ showAdvancedFilters ? '收起筛选' : hasAdvancedFilters ? '更多筛选（已应用）' : '更多筛选' }}
+      </el-button>
+    </div>
+    <div v-show="showAdvancedFilters && (tasks.length || mode === 'list')" id="project-task-filters" class="task-filters task-filters-advanced">
       <el-select v-model="filters.status" aria-label="筛选状态" placeholder="所有状态" clearable>
         <el-option v-for="item in STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
       </el-select>
@@ -394,9 +479,9 @@ async function removeProject() {
     <el-drawer v-model="settingsOpen" title="项目设置" size="min(540px, 100vw)">
       <el-tabs v-model="settingsTab">
         <el-tab-pane label="项目阶段" name="stages">
-          <el-button v-if="session.isCreator" @click="stageDialog = true">添加阶段</el-button>
+          <el-button v-if="canMaintain" @click="stageDialog = true">添加阶段</el-button>
           <ul v-else><li v-for="stage in stages" :key="stage.id">{{ stage.name }}</li></ul>
-    <div v-if="session.isCreator" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
+    <div v-if="canMaintain" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
       <div v-for="stage in stages" :key="stage.id" class="stage-row">
         <el-input v-model="stage.name" size="small" @change="renameStage(stage)" />
         <el-button size="small" @click="moveStage(stage, -1)">上移</el-button>
@@ -478,11 +563,11 @@ async function removeProject() {
         @dragover="draggedTask && $event.preventDefault()" @drop="dropTask($event, column.value)">
         <div class="col-title">
           <span>{{ column.label }}</span><span class="count">{{ column.tasks.length }}</span>
-          <el-button v-if="session.isCreator" link :aria-label="'在' + column.label + '新建任务'"
-            @click="typeof column.value === 'number' ? openTaskDialog(column.value) : openTaskDialog(undefined, column.value)">＋</el-button>
+          <el-button v-if="canMaintain && stages.length" link :aria-label="'在' + column.label + '新建任务'"
+            @click="typeof column.value === 'number' ? openTaskDialog(column.value, 'TODO', true) : openTaskDialog(undefined, column.value)">＋</el-button>
         </div>
         <article v-for="task in column.tasks" :key="task.id" class="task-card"
-          :draggable="session.isCreator" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
+          :draggable="canMaintain" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
           <div class="task-top">
             <span>#{{ task.id }}</span>
             <el-tag size="small" :type="task.priority === 'URGENT' ? 'danger' : statusType(task.status)">
@@ -497,7 +582,7 @@ async function removeProject() {
           </div>
           <div class="task-top">
             <span>{{ PRIORITY_LABELS[task.priority] }}</span>
-            <div v-if="session.isCreator" class="task-actions">
+            <div v-if="canMaintain" class="task-actions">
               <el-button v-if="task.status !== 'DONE'" link size="small" :disabled="moving.has(task.id)" @click="moveTask(task, 'DONE')">✓ 完成</el-button>
               <el-dropdown trigger="click" @command="moveTask(task, $event)">
                 <el-button link size="small" :disabled="moving.has(task.id)">移动</el-button>
@@ -513,6 +598,7 @@ async function removeProject() {
         </article>
         <p v-if="!column.tasks.length" class="column-empty">暂无任务</p>
       </section>
+      <el-button v-if="canMaintain && stages.length && mode === 'stage'" class="add-stage" @click="stageDialog = true">＋ 添加阶段</el-button>
       <p v-if="!boardColumns.length" class="column-empty">暂无阶段</p>
     </div>
 
@@ -534,44 +620,35 @@ async function removeProject() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="stageDialog" append-to-body title="添加阶段" width="360px">
-      <el-input v-model="stageName" placeholder="阶段名称" />
+    <el-dialog v-model="stageDialog" append-to-body title="添加阶段" width="min(360px, calc(100vw - 32px))">
+      <el-input v-model="stageName" aria-label="阶段名称" placeholder="阶段名称" maxlength="64" @keyup.enter="addStage" />
       <template #footer>
         <el-button @click="stageDialog = false">取消</el-button>
-        <el-button type="primary" @click="addStage">添加</el-button>
+        <el-button type="primary" :disabled="!stageName.trim()" :loading="addingStage" @click="addStage">添加</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="taskDialog" title="新建任务" width="440px">
+    <el-dialog v-model="taskDialog" title="新建任务" width="min(440px, calc(100vw - 32px))">
       <el-form label-position="top">
-        <el-form-item label="标题">
-          <el-input v-model="taskForm.title" />
+        <el-form-item label="标题" required>
+          <el-input v-model="taskForm.title" maxlength="128" />
         </el-form-item>
         <el-form-item label="说明">
-          <el-input v-model="taskForm.description" type="textarea" :rows="3" />
+          <el-input v-model="taskForm.description" type="textarea" :rows="3" maxlength="2000" placeholder="写明要交付的成果和完成条件" />
         </el-form-item>
-        <el-form-item label="阶段">
+        <el-form-item label="阶段" required>
           <el-select v-model="taskForm.stageId" style="width: 100%">
             <el-option v-for="stage in stages" :key="stage.id" :label="stage.name" :value="stage.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="优先级">
-          <el-select v-model="taskForm.priority">
-            <el-option v-for="(label, value) in PRIORITY_LABELS" :key="value" :value="value" :label="label" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="开始日期"><el-input v-model="taskForm.startDate" type="date" /></el-form-item>
-        <el-form-item label="截止日期">
-          <el-input v-model="taskForm.dueDate" type="date" />
-        </el-form-item>
-        <el-form-item label="负责人">
+        <el-form-item label="负责人" required>
           <el-select
             v-if="session.membersFromApi || session.members.length"
             v-model="taskForm.assigneeId"
             style="width: 100%"
           >
             <el-option
-              v-for="person in session.members"
+              v-for="person in assignableMembers"
               :key="person.id"
               :label="`${person.displayName} (#${person.id})`"
               :value="person.id"
@@ -584,10 +661,20 @@ async function removeProject() {
             style="margin-top: 8px"
           />
         </el-form-item>
+        <details class="task-planning">
+          <summary>排期和优先级（可选）</summary>
+          <el-form-item label="优先级">
+            <el-select v-model="taskForm.priority">
+              <el-option v-for="(label, value) in PRIORITY_LABELS" :key="value" :value="value" :label="label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="开始日期"><el-input v-model="taskForm.startDate" type="date" /></el-form-item>
+          <el-form-item label="截止日期"><el-input v-model="taskForm.dueDate" type="date" /></el-form-item>
+        </details>
       </el-form>
       <template #footer>
         <el-button @click="taskDialog = false">取消</el-button>
-        <el-button type="primary" :loading="creatingTask" @click="createTask">创建</el-button>
+        <el-button type="primary" :disabled="!taskForm.title.trim()" :loading="creatingTask" @click="createTask">创建任务</el-button>
       </template>
     </el-dialog>
   </div>
@@ -602,6 +689,17 @@ async function removeProject() {
   gap: 10px;
 }
 .project-header { justify-content: space-between; padding: 8px 0 14px; }
+.project-setup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.project-setup h2 { margin: 0 0 5px; font-size: 16px; }
+.project-setup p { margin: 0; color: var(--el-text-color-secondary); font-size: 14px; }
 .project-title h1 { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
 .project-title a { border-radius: 7px; background: #eef2f8; color: #445573; padding: 5px 9px; text-decoration: none; }
 .avatar-stack { display: flex; background: none; border: 0; cursor: pointer; padding: 0 4px; }
@@ -647,9 +745,10 @@ async function removeProject() {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 14px;
+  padding: 12px 0;
   border-bottom: 1px solid #dfe6f1;
 }
+.task-filters-advanced { padding-top: 0; }
 .task-filters > .el-select { width: 150px; }
 .task-filters > .el-input { width: min(100%, 250px); }
 .actions :deep(.el-button), .task-filters :deep(.el-button) { margin-left: 0; }
@@ -670,6 +769,9 @@ async function removeProject() {
   background: #f0f3f9;
   --status-color: #7788a3;
 }
+.add-stage { flex: none; }
+.task-planning summary { cursor: pointer; }
+.task-planning[open] summary { margin-bottom: 12px; }
 .col[data-status="DOING"] { --status-color: #347af0; }
 .col[data-status="REVIEW"] { --status-color: #bd7200; }
 .col[data-status="DONE"] { --status-color: #13805b; }

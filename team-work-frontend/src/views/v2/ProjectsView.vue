@@ -1,37 +1,24 @@
 <script setup lang="ts">
 import { Folder } from '@element-plus/icons-vue'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { projectApi } from '../../api/client'
 import { ApiError } from '../../api/http'
 import type { Project } from '../../api/types'
 import { useSessionStore } from '../../stores/session'
+import ProjectCreateDialog from '../../components/ProjectCreateDialog.vue'
 
 const session = useSessionStore()
 const router = useRouter()
 const projects = ref<Project[]>([])
 const dialog = ref(false)
-const form = reactive({ name: '', templateId: undefined as number | undefined, visibility: 'SHARED' as 'SHARED' | 'PRIVATE' })
-const templates = ref<{id:number;name:string;description?:string}[]>([])
 
 async function load() {
   try {
     projects.value = await projectApi.list()
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '无法加载项目')
-  }
-}
-
-async function create() {
-  try {
-    const created = await projectApi.create(form.name, form.templateId, form.visibility)
-    dialog.value = false
-    form.name = ''
-    ElMessage.success('项目已创建')
-    await router.push(`/projects/${created.id}`)
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '创建失败')
   }
 }
 
@@ -55,7 +42,6 @@ async function rename(project: Project) {
 }
 
 onMounted(load)
-onMounted(async () => { try { templates.value = await projectApi.templates() } catch { /* templates are optional */ } })
 </script>
 
 <template>
@@ -102,19 +88,7 @@ onMounted(async () => { try { templates.value = await projectApi.templates() } c
     </div>
     <div v-else class="v2-empty">还没有项目</div>
 
-    <el-dialog v-model="dialog" title="新建项目" width="400px">
-      <el-input v-model="form.name" placeholder="项目名称" />
-      <el-select v-model="form.visibility" style="width:100%;margin-top:12px" aria-label="项目可见范围">
-        <el-option label="团队共享" value="SHARED"/><el-option label="仅自己可见" value="PRIVATE"/>
-      </el-select>
-      <el-select v-if="templates.length" v-model="form.templateId" clearable placeholder="从模板创建（可选）" style="width:100%;margin-top:12px">
-        <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id"/>
-      </el-select>
-      <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" @click="create">创建</el-button>
-      </template>
-    </el-dialog>
+    <ProjectCreateDialog v-model="dialog" @created="projects.push($event)" />
   </div>
 </template>
 

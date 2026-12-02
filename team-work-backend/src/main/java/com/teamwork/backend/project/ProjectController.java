@@ -34,8 +34,9 @@ public class ProjectController {
     }
 
     @PostMapping("/api/projects")
-    public ProjectService.ProjectView create(@Valid @RequestBody NameRequest request) {
-        return projectService.create(currentAccount.requireCreator(), request.name(), request.templateId(), request.visibility() == null ? "SHARED" : request.visibility());
+    public ProjectService.ProjectView create(@Valid @RequestBody CreateRequest request) {
+        String visibility = request.visibility() == null ? "SHARED" : request.visibility();
+        return projectService.create(currentAccount.requireCreator(), request.name(), request.templateId(), visibility, request.brief());
     }
 
     @PatchMapping("/api/projects/{projectId}")
@@ -87,12 +88,20 @@ public class ProjectController {
         return Map.of("message", "阶段已删除");
     }
 
-    public record NameRequest(
+    public record CreateRequest(
             @NotBlank(message = "请填写名称")
             @Size(max = 64, message = "名称最长 64 个字符")
             String name,
             Long templateId,
-            String visibility
+            String visibility,
+            @Valid ProjectService.Brief brief
+    ) {
+    }
+
+    public record NameRequest(
+            @NotBlank(message = "请填写名称")
+            @Size(max = 64, message = "名称最长 64 个字符")
+            String name
     ) {
     }
 
