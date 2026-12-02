@@ -50,8 +50,14 @@ function setDefaultView() {
   ElMessage.success('已设为此浏览器的默认视图')
 }
 
+function canMoveTask(task: Task, target: number | TaskStatus) {
+  return typeof target === 'number'
+    ? task.stageId !== target
+    : task.status !== 'REVIEW' && target !== 'REVIEW' && task.status !== target
+}
+
 async function moveTask(task: Task, target: number | TaskStatus) {
-  if (moving.has(task.id) || (typeof target === 'number' ? task.stageId === target : task.status === target)) return
+  if (moving.has(task.id) || !canMoveTask(task, target)) return
   moving.add(task.id)
   const id = projectId.value
   try {
@@ -67,7 +73,7 @@ async function moveTask(task: Task, target: number | TaskStatus) {
 }
 
 function dropTask(event: DragEvent, target: number | TaskStatus) {
-  if (!draggedTask.value) return
+  if (!draggedTask.value || !canMoveTask(draggedTask.value, target)) return
   event.preventDefault()
   void moveTask(draggedTask.value, target)
   draggedTask.value = undefined
@@ -79,6 +85,7 @@ const stayOnBoard = ref(false)
 const stages = ref<Stage[]>([])
 const stageNameDrafts = ref<Record<number, string>>({})
 const renamingStages = reactive(new Set<number>())
+const reorderingStages = ref(false)
 const tasks = ref<Task[]>([])
 const overdueOnly = ref(false)
 const mode = ref<'list' | 'board' | 'stage'>('stage')
@@ -152,6 +159,7 @@ const boardColumns = computed(() => mode.value === 'stage'
     ...status,
     tasks: filteredTasks.value.filter((task) => task.status === status.value),
   })))
+const taskMoveTargets = computed(() => boardColumns.value.filter(column => column.value !== 'REVIEW'))
 
 
 function rememberFromTasks() {
@@ -301,7 +309,7 @@ async function addMember() { if(!memberToAdd.value)return; try { await projectAp
 
 async function addStage() {
   const name = stageName.value.trim()
-  if (!name || addingStage.value) return
+  if (!name || addingStage.value || reorderingStages.value) return
   const id = projectId.value
   addingStage.value = true
   try {
@@ -346,12 +354,27 @@ async function renameStage(stage: Stage, draft: string) {
   }
 }
 
-async function moveStage(stage: Stage, delta: number) {
+async function moveStage(index: number, delta: number) {
+  if (reorderingStages.value || addingStage.value || renamingStages.size) return
+  const target = index + delta
+  if (target < 0 || target >= stages.value.length) return
+
+  const stageIds = stages.value.map(stage => stage.id)
+  const [stageId] = stageIds.splice(index, 1)
+  if (stageId === undefined) return
+  stageIds.splice(target, 0, stageId)
+
+  const id = projectId.value
+  reorderingStages.value = true
   try {
-    await projectApi.updateStage(stage.id, { sortOrder: stage.sortOrder + delta })
-    await load()
+    const updatedStages = await projectApi.reorderStages(id, stageIds)
+    if (id === projectId.value) stages.value = updatedStages
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法调整顺序')
+    if (id === projectId.value) {
+      ElMessage.error(error instanceof ApiError ? error.message : '无法调整顺序')
+    }
+  } finally {
+    reorderingStages.value = false
   }
 }
 
@@ -540,18 +563,18 @@ async function removeProject() {
           <el-button v-if="canMaintain" @click="stageDialog = true">添加阶段</el-button>
           <ul v-else><li v-for="stage in stages" :key="stage.id">{{ stage.name }}</li></ul>
     <div v-if="canMaintain" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
-      <div v-for="stage in stages" :key="stage.id" class="stage-row">
+      <div v-for="(stage, index) in stages" :key="stage.id" class="stage-row">
         <el-input
           :model-value="stageNameDrafts[stage.id] ?? stage.name"
           size="small"
           maxlength="64"
-          :disabled="renamingStages.has(stage.id)"
+          :disabled="reorderingStages || renamingStages.has(stage.id)"
           @update:model-value="stageNameDrafts[stage.id] = $event"
           @change="renameStage(stage, $event)"
         />
-        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="moveStage(stage, -1)">上移</el-button>
-        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="moveStage(stage, 1)">下移</el-button>
-        <el-button size="small" :disabled="renamingStages.has(stage.id)" @click="removeStage(stage)">删除空阶段</el-button>
+        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === 0" @click="moveStage(index, -1)">上移</el-button>
+        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === stages.length - 1" @click="moveStage(index, 1)">下移</el-button>
+        <el-button size="small" :disabled="reorderingStages || renamingStages.has(stage.id)" @click="removeStage(stage)">删除空阶段</el-button>
       </div>
     </div>
 
@@ -625,14 +648,14 @@ async function removeProject() {
 
     <div v-else class="board" aria-label="任务看板">
       <section v-for="column in boardColumns" :key="column.value" class="col" :data-status="column.value"
-        @dragover="draggedTask && $event.preventDefault()" @drop="dropTask($event, column.value)">
+        @dragover="draggedTask && canMoveTask(draggedTask, column.value) && $event.preventDefault()" @drop="dropTask($event, column.value)">
         <div class="col-title">
           <span>{{ column.label }}</span><span class="count">{{ column.tasks.length }}</span>
-          <el-button v-if="canMaintain && stages.length" link :aria-label="'在' + column.label + '新建任务'"
+          <el-button v-if="canMaintain && stages.length && column.value !== 'REVIEW'" link :aria-label="'在' + column.label + '新建任务'"
             @click="typeof column.value === 'number' ? openTaskDialog(column.value, 'TODO', true) : openTaskDialog(undefined, column.value)">＋</el-button>
         </div>
         <article v-for="task in column.tasks" :key="task.id" class="task-card"
-          :draggable="canMaintain" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
+          :draggable="canMaintain && (mode === 'stage' || task.status !== 'REVIEW')" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
           <div class="task-top">
             <span>#{{ task.id }}</span>
             <el-tag size="small" :type="task.priority === 'URGENT' ? 'danger' : statusType(task.status)">
@@ -648,12 +671,12 @@ async function removeProject() {
           <div class="task-top">
             <span>{{ PRIORITY_LABELS[task.priority] }}</span>
             <div v-if="canMaintain" class="task-actions">
-              <el-button v-if="task.status !== 'DONE'" link size="small" :disabled="moving.has(task.id)" @click="moveTask(task, 'DONE')">✓ 完成</el-button>
-              <el-dropdown trigger="click" @command="moveTask(task, $event)">
+              <el-button v-if="canMoveTask(task, 'DONE')" link size="small" :disabled="moving.has(task.id)" @click="moveTask(task, 'DONE')">✓ 完成</el-button>
+              <el-dropdown v-if="mode === 'stage' || task.status !== 'REVIEW'" trigger="click" @command="moveTask(task, $event)">
                 <el-button link size="small" :disabled="moving.has(task.id)">移动</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item v-for="target in boardColumns" :key="target.value" :command="target.value"
+                    <el-dropdown-item v-for="target in taskMoveTargets" :key="target.value" :command="target.value"
                       :disabled="target.value === column.value">{{ target.label }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
@@ -689,7 +712,7 @@ async function removeProject() {
       <el-input v-model="stageName" aria-label="阶段名称" placeholder="阶段名称" maxlength="64" @keyup.enter="addStage" />
       <template #footer>
         <el-button @click="stageDialog = false">取消</el-button>
-        <el-button type="primary" :disabled="!stageName.trim()" :loading="addingStage" @click="addStage">添加</el-button>
+        <el-button type="primary" :disabled="!stageName.trim() || reorderingStages" :loading="addingStage" @click="addStage">添加</el-button>
       </template>
     </el-dialog>
 
