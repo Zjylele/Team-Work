@@ -32,6 +32,56 @@ class ProjectResourcesFlowTest {
     private JdbcTemplate jdbc;
 
     @Test
+    void createsProjectWithItsBriefAndContinuesThroughFirstTask() throws Exception {
+        MockHttpSession owner = register("onboardingowner");
+        MockHttpSession teammate = register("onboardingteammate");
+        postJson(owner, "/api/team", "{\"name\":\"Graduation team\"}").andExpect(status().isOk());
+        String invite = id(mvc.perform(get("/api/team").session(owner)), "$.inviteCode");
+        postJson(teammate, "/api/team/join", "{\"code\":\"%s\"}".formatted(invite)).andExpect(status().isOk());
+        String teammateId = id(mvc.perform(get("/api/auth/me").session(teammate)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", """
+                {"name":"Graduation project","visibility":"PRIVATE",
+                 "brief":{"goal":"See project progress","deliverable":"Task board","acceptance":"A member can finish a task"}}
+                """), "$.id");
+
+        mvc.perform(get(project + "/pages").session(teammate)).andExpect(status().isNotFound());
+        mvc.perform(put(project + "/members/" + teammateId).session(owner).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"MEMBER\"}")).andExpect(status().isOk());
+        mvc.perform(get(project + "/pages").session(teammate)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("立项说明"))
+                .andExpect(jsonPath("$[0].content").value("""
+                        项目目标
+                        See project progress
+
+                        本期交付物
+                        Task board
+
+                        验收条件
+                        A member can finish a task
+                        """.stripTrailing()));
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"需求确认\"}"), "$.id");
+        String task = createTask(owner, project, stage, teammateId, "Walk through the project flow");
+        postJson(teammate, "/api/tasks/" + task + "/start", "{}").andExpect(status().isOk());
+        postJson(teammate, "/api/tasks/" + task + "/complete", "{}").andExpect(status().isOk());
+        mvc.perform(get(project + "/tasks").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("DONE"));
+    }
+
+    @Test
+    void rejectsAnIncompleteBriefAndStillAcceptsTheLegacyRequest() throws Exception {
+        MockHttpSession owner = register("onboardingvalidation");
+        postJson(owner, "/api/team", "{\"name\":\"Brief validation\"}").andExpect(status().isOk());
+        postJson(owner, "/api/projects", """
+                {"name":"Incomplete project","brief":{"goal":"   ","deliverable":"Board","acceptance":"Demo"}}
+                """).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/projects").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Legacy project\"}"), "$.id");
+        mvc.perform(get(project + "/pages").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void tracksOnlyOwnTimeAndPreservesScheduleSnapshot() throws Exception {
         MockHttpSession owner = register("resourceowner");
         MockHttpSession peer = register("resourcepeer");

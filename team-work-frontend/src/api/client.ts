@@ -55,7 +55,11 @@ export const projectApi = {
   setVisibility: (id: number, visibility: 'SHARED'|'PRIVATE') => patch<Project>(`/api/projects/${id}/visibility`, { visibility }),
   remove: (id: number) => del<void>(`/api/projects/${id}`),
   list: () => get<Project[]>('/api/projects'),
-  create: (name: string, templateId?: number, visibility?: 'SHARED' | 'PRIVATE') => post<Project>('/api/projects', { name, templateId, visibility }),
+  create: (name: string, templateId?: number, visibility?: 'SHARED' | 'PRIVATE', brief?: {
+    goal: string
+    deliverable: string
+    acceptance: string
+  }) => post<Project>('/api/projects', { name, templateId, visibility, brief }),
   templates: () => get<ProjectTemplate[]>('/api/project-templates'),
   views: (id: number) => get<ProjectView[]>(`/api/projects/${id}/views`),
   saveView: (id: number, body: { name: string; scope: 'PERSONAL' | 'SHARED'; configJson: string }) => post<ProjectView>(`/api/projects/${id}/views`, body),

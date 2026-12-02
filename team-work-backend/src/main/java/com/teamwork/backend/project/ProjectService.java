@@ -6,6 +6,8 @@ import com.teamwork.backend.task.TaskItem;
 import com.teamwork.backend.task.TaskMapper;
 import com.teamwork.backend.team.TeamMember;
 import com.teamwork.backend.team.TeamMemberMapper;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,14 +23,16 @@ public class ProjectService {
     private final ProjectMemberMapper projectMembers;
     private final TeamMemberMapper teamMembers;
     private final ProjectTemplateService templates;
+    private final ProjectPageMapper pages;
 
-    public ProjectService(ProjectMapper projects, StageMapper stages, TaskMapper tasks, ProjectMemberMapper projectMembers, TeamMemberMapper teamMembers, ProjectTemplateService templates) {
+    public ProjectService(ProjectMapper projects, StageMapper stages, TaskMapper tasks, ProjectMemberMapper projectMembers, TeamMemberMapper teamMembers, ProjectTemplateService templates, ProjectPageMapper pages) {
         this.projects = projects;
         this.stages = stages;
         this.tasks = tasks;
         this.projectMembers = projectMembers;
         this.teamMembers = teamMembers;
         this.templates = templates;
+        this.pages = pages;
     }
 
     public List<ProjectView> list(TeamMember member) {
@@ -65,6 +69,11 @@ public class ProjectService {
 
     @Transactional
     public ProjectView create(TeamMember creator, String name, Long templateId, String visibility) {
+        return create(creator, name, templateId, visibility, null);
+    }
+
+    @Transactional
+    public ProjectView create(TeamMember creator, String name, Long templateId, String visibility, Brief brief) {
         if (!"PRIVATE".equals(visibility) && !"SHARED".equals(visibility)) throw new ApiException(400, "visibility 只能是 PRIVATE 或 SHARED");
         Project project = new Project();
         project.setTeamId(creator.getTeamId());
@@ -74,8 +83,29 @@ public class ProjectService {
         project.setCreatedAt(LocalDateTime.now());
         projects.insert(project);
         if (templateId != null) templates.applyTemplate(project.getId(), templateId);
+        if (brief != null) {
+            ProjectPage page = new ProjectPage();
+            page.setProjectId(project.getId());
+            page.setTitle("立项说明");
+            page.setContent("""
+                    项目目标
+                    %s
+
+                    本期交付物
+                    %s
+
+                    验收条件
+                    %s""".formatted(brief.goal().strip(), brief.deliverable().strip(), brief.acceptance().strip()));
+            pages.insert(page);
+        }
         return ProjectView.from(project);
     }
+
+    public record Brief(
+            @NotBlank(message = "请填写项目目标") @Size(max = 1000) String goal,
+            @NotBlank(message = "请填写本期交付物") @Size(max = 1000) String deliverable,
+            @NotBlank(message = "请填写验收条件") @Size(max = 1000) String acceptance
+    ) {}
 
     public Project requireInTeam(Long projectId, Long teamId) {
         Project project = projects.selectById(projectId);
