@@ -116,10 +116,8 @@ async function create() {
 <style scoped>
 .intro { margin: 0 0 16px; color: var(--el-text-color-secondary); }
 .field { width: 100%; }
-#project-create-form :deep(input::placeholder),
-#project-create-form :deep(textarea::placeholder),
 #project-create-form :deep(.empty-template .el-select__placeholder > span) {
-  color: #6b7280 !important;
+  color: var(--field-placeholder-color) !important;
 }
 .template-error { margin: 0; color: var(--el-text-color-secondary); }
 summary { cursor: pointer; }

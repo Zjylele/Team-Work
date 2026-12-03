@@ -1,4 +1,5 @@
 :root {
+  --field-placeholder-color: #6b7280;
   font-family: Inter, 'Segoe UI', system-ui, sans-serif;
   color: #1f2328;
   background: #f4f5f7;
@@ -49,7 +50,7 @@ a {
 
 :root body input::placeholder,
 :root body textarea::placeholder {
-  color: #000;
+  color: var(--field-placeholder-color);
   opacity: 1;
 }
 
