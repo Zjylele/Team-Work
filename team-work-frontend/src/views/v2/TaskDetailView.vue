@@ -22,6 +22,7 @@ const comments = ref<Comment[]>([])
 const activities = ref<TaskActivity[]>([])
 const stages = ref<Stage[]>([])
 const commentText = ref('')
+const canComment = ref(false)
 const description = ref('')
 const title = ref('')
 const priority = ref<TaskPriority>('NONE')
@@ -41,15 +42,17 @@ async function load() {
   const version = ++loadVersion
   try {
     const record = await taskApi.get(id)
-    const [nextComments, nextActivities, nextStages, fields, values] = await Promise.all([
+    const [nextComments, nextActivities, nextStages, fields, values, projectRole] = await Promise.all([
       taskApi.comments(id),
       taskApi.activity(id),
       projectApi.stages(record.projectId),
       projectApi.fields(record.projectId).catch(() => []),
       taskApi.fieldValues(id).catch(() => ({})),
+      projectApi.list().then(projects => projects.find(project => project.id === record.projectId)?.role).catch(() => undefined),
     ])
     if (id !== taskId.value || version !== loadVersion) return
     task.value = record
+    canComment.value = projectRole === 'OWNER' || projectRole === 'ADMIN' || projectRole === 'MEMBER'
     comments.value = nextComments
     activities.value = nextActivities
     stages.value = nextStages
@@ -276,8 +279,8 @@ async function removeTask() {
         <div class="who">{{ item.authorName }} · {{ formatTime(item.createdAt) }}</div>
         <div>{{ item.content }}</div>
       </div>
-      <el-input v-model="commentText" type="textarea" :rows="3" placeholder="发表评论" />
-      <el-button style="margin-top: 8px" type="primary" @click="addComment">发表评论</el-button>
+      <el-input v-if="canComment" v-model="commentText" type="textarea" :rows="3" placeholder="发表评论" />
+      <el-button v-if="canComment" style="margin-top: 8px" type="primary" @click="addComment">发表评论</el-button>
     </el-card>
     </div>
     <aside aria-label="任务信息">

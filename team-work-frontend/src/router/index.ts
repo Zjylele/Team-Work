@@ -7,10 +7,7 @@ const router = createRouter({
   routes: [
     {
       path: '/login',
-      component: pickView(
-        () => import('../views/LoginView.vue'),
-        () => import('../views/v2/LoginView.vue'),
-      ),
+      component: () => import('../views/LoginView.vue'),
       meta: { public: true },
     },
     {

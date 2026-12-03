@@ -40,7 +40,7 @@ onMounted(load)
     <header class="dashboard-bar">
       <div>
         <h1>工作台</h1>
-        <p>查看团队项目、我的任务和最新动态</p>
+        <p v-if="data">你有 <strong>{{ tasks.length }} 个任务</strong>待处理</p>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
     </header>
@@ -120,10 +120,11 @@ onMounted(load)
 .dashboard { max-width: 1680px; margin: 0 auto; }
 .dashboard-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .dashboard-bar h1 { font-size: clamp(28px, 4vw, 42px); font-weight: 650; margin: 0 0 4px; }
+.dashboard-bar strong, .summary dd { color: var(--color-primary); }
 .dashboard-bar p, .dashboard-panel header p { margin: 0; font-size: 12px; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.dashboard-panel { min-height: 246px; background: white; border: 1px solid #e4e8ef; border-radius: 16px; overflow: hidden; }
-.dashboard-panel header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #edf0f4; }
+.dashboard-panel { min-height: 246px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: 16px; overflow: hidden; }
+.dashboard-panel header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--color-border); }
 .dashboard-panel h2 { margin: 0 0 3px; font-size: 14px; font-weight: 650; }
 .dashboard-panel header a { margin-left: auto; font-size: 12px; white-space: nowrap; }
 .panel-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 7px; font-size: 17px; }
@@ -132,7 +133,7 @@ onMounted(load)
 .violet { background: #f1ebff; }
 .panel-rows { max-height: 260px; overflow: auto; }
 .panel-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; min-height: 43px; box-sizing: border-box; border-bottom: 1px solid #f0f2f5; font-size: 13px; }
-.panel-row:hover { background: #f1f6ff; }
+.panel-row:hover { background: var(--color-muted); }
 .panel-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .panel-row > .el-tag { flex: none; }
 .panel-row time { flex: none; font-size: 11px; }
@@ -142,23 +143,23 @@ onMounted(load)
 @media (max-width: 860px) {
   .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
 }
-.dashboard-body { display: grid; gap: 16px; }
+.dashboard-body { display: grid; gap: 24px; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
-.summary > div { background: white; border: 1px solid #e1e2e6; border-radius: 16px; padding: 16px; }
+.summary > div { background: var(--color-card); border: 1px solid var(--color-border); border-radius: 16px; padding: 16px; }
 .summary dt { font-size: 13px; }
 .summary dd { margin: 8px 0 0; font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.board { background: #fafafa; border: 1px solid #e1e2e6; border-radius: 20px; padding: 16px; }
+.board { background: var(--color-card); border: 1px solid var(--color-border); border-radius: 20px; padding: 16px; }
 .board-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .board-header h2 { margin: 0; font-size: 18px; }
-.board-header a { border-radius: 999px; border: 1px solid #e1e2e6; background: white; padding: 7px 12px; font-size: 12px; }
+.board-header a { border-radius: 999px; border: 1px solid var(--color-border); background: var(--color-card); padding: 7px 12px; font-size: 12px; }
 .board-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.board-column { background: #ededf0; border-radius: 14px; min-height: 220px; min-width: 0; padding: 10px; }
+.board-column { background: var(--color-background); border-radius: 14px; min-height: 220px; min-width: 0; padding: 10px; }
 .board-column h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; font-size: 13px; }
 .board-column h3::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #696f7a; }
 [data-status="DOING"] h3::before { background: #316ac8; }
 [data-status="REVIEW"] h3::before { background: #976209; }
-.board-column h3 span { margin-left: auto; border-radius: 20px; background: white; padding: 2px 7px; }
-.task-card { display: grid; gap: 6px; background: white; border: 1px solid transparent; border-radius: 11px; padding: 12px; margin-bottom: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.board-column h3 span { margin-left: auto; border-radius: 20px; background: var(--color-card); padding: 2px 7px; }
+.task-card { display: grid; gap: 6px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: 11px; padding: 12px; margin-bottom: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .task-card:hover { border-color: #a3aec2; }
 .task-card small { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
 .no-tasks { font-size: 12px; text-align: center; }
