@@ -11,6 +11,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.UUID;
+
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -119,6 +121,48 @@ class TaskWorkflowFlowTest {
                 .andExpect(jsonPath("$[?(@.action=='APPROVAL_REASSIGNED')]", hasSize(1)));
         postJson(owner, approval + "/decision", "{\"approved\":true}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE"));
+    }
+
+    @Test
+    void singleOwnerCanCompleteDirectlyOrApproveTheirOwnTaskWhenConfigured() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        var owner = register("reviewowner" + suffix);
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        // The application allows only one team. Reuse the test fixture's team when present.
+        var teamIds = jdbc.queryForList("SELECT id FROM team", Long.class);
+        if (teamIds.isEmpty()) {
+            postJson(owner, "/api/team", "{\"name\":\"Single owner review\"}").andExpect(status().isOk());
+        } else {
+            jdbc.update("INSERT INTO team_member (team_id, account_id, role, created_at) VALUES (?, ?, 'CREATOR', NOW())",
+                    teamIds.getFirst(), Long.parseLong(ownerId));
+        }
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Single owner review\"}"), "$.id");
+        String stageId = id(postJson(owner, project + "/stages", "{\"name\":\"Trial\"}"), "$.id");
+        String taskBody = """
+                {"title":"%s","stageId":%s,"assigneeId":%s}
+                """;
+
+        String directTask = "/api/tasks/" + id(postJson(owner, project + "/tasks",
+                taskBody.formatted("Direct finish", stageId, ownerId)), "$.id");
+        postJson(owner, directTask + "/start", "{}").andExpect(status().isOk());
+        postJson(owner, directTask + "/complete", "{}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DONE"));
+
+        mvc.perform(put(project + "/workflow").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"approverId":%s,"assignmentReminder":true,"statusReminder":true,"dueReminder":true}
+                                """.formatted(ownerId)))
+                .andExpect(status().isOk());
+        String reviewTask = "/api/tasks/" + id(postJson(owner, project + "/tasks",
+                taskBody.formatted("Finish with review", stageId, ownerId)), "$.id");
+        postJson(owner, reviewTask + "/start", "{}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DOING"));
+        postJson(owner, reviewTask + "/complete", "{}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVIEW"));
+        String approvalId = id(mvc.perform(get(reviewTask + "/approvals").session(owner))
+                .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].status").value("PENDING")), "$[0].id");
+        postJson(owner, reviewTask + "/approvals/" + approvalId + "/decision", "{\"approved\":true}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"));
     }
 
     private MockHttpSession register(String username) throws Exception {
