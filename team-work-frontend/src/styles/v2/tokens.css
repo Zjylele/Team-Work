@@ -1,38 +1,40 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
 
 [data-ui-v2][data-theme='light'] {
-  --color-primary: #4568cf;
+  --color-primary: #6366f1;
+  --color-primary-text: #4338ca;
   --color-on-primary: #ffffff;
-  --color-secondary: #6366f1;
-  --color-accent: #10b981;
-  --color-background: #f7f8fa;
+  --color-secondary: #64748b;
+  --color-accent: #0ea5e9;
+  --color-background: #f8fafc;
   --color-foreground: #0f172a;
   --color-card: #ffffff;
   --color-card-foreground: #0f172a;
-  --color-muted: #edf2ff;
+  --color-muted: #eef2ff;
   --color-muted-foreground: #64748b;
-  --color-border: #e3e5ea;
+  --color-border: #e2e8f0;
   --color-destructive: #dc2626;
-  --color-ring: #4568cf;
+  --color-ring: #6366f1;
   --color-nav: #ffffff;
   --color-nav-foreground: #334155;
-  --color-nav-active: #edf2ff;
-  --color-shell: #f7f8fa;
-  --color-hero: linear-gradient(135deg, #312e81, #4568cf);
+  --color-nav-active: #eef2ff;
+  --color-shell: #f8fafc;
+  --color-hero: linear-gradient(135deg, #312e81, #6366f1);
   --color-hero-sub: #1e1b4b;
   --shadow-soft: 0 1px 2px rgb(18 22 39 / 5%);
   --motion-duration: 200ms;
   --motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
-  --space-page: 36px;
-  --radius-md: 12px;
-  --radius-lg: 8px;
+  --space-page: 24px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
   --bento-gap: 12px;
 }
 
 [data-ui-v2][data-theme='dark'] {
-  --color-primary: #22c55e;
+  --color-primary: #a5b4fc;
+  --color-primary-text: #a5b4fc;
   --color-on-primary: #0f172a;
-  --color-secondary: #14b8a6;
+  --color-secondary: #94a3b8;
   --color-accent: #38bdf8;
   --color-background: #020617;
   --color-foreground: #f8fafc;
@@ -42,7 +44,7 @@
   --color-muted-foreground: #94a3b8;
   --color-border: #334155;
   --color-destructive: #ef4444;
-  --color-ring: #e3e5ea;
+  --color-ring: #e2e8f0;
   --color-nav: #0b1120;
   --color-nav-foreground: #cbd5e1;
   --color-nav-active: #1e293b;
@@ -56,8 +58,9 @@
 }
 
 [data-ui-v2] {
+  --font-heading: 'Manrope', 'Inter', 'Microsoft YaHei', system-ui, sans-serif;
   font-family:
-    'Plus Jakarta Sans',
+    'Inter',
     'Noto Sans SC',
     'PingFang SC',
     'Microsoft YaHei',
@@ -81,5 +84,5 @@
   --el-fill-color-blank: var(--color-card);
   --el-border-radius-base: 8px;
   --el-font-family:
-    'Plus Jakarta Sans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 }

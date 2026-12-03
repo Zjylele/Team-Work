@@ -170,6 +170,7 @@ watch(dates, () => { capacity.value = undefined })
             <el-select v-model="workflow.approverId" clearable :value-on-clear="null" placeholder="不启用审批">
               <el-option v-for="member in members.filter(m => m.role !== 'VIEWER')" :key="member.accountId" :value="member.accountId" :label="member.displayName" />
             </el-select>
+            <small class="pw-muted">结束任务时，已配置审批人的项目进入待验收，其他项目直接完成。</small>
           </el-form-item>
           <div class="reminder-heading"><h3>站内提醒</h3><span class="pw-muted">已开启 {{ activeReminders }} 项</span></div>
           <div class="reminders">

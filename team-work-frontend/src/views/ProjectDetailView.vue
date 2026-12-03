@@ -203,7 +203,7 @@ async function removeProject() {
   <div>
     <div class="head">
       <div>
-        <el-button link @click="router.push('/projects')">返回项目</el-button>
+        <button type="button" class="back-button" @click="router.push('/projects')">返回</button>
         <h1>项目详情</h1>
         <el-tag>{{ project.role || '项目成员' }}</el-tag><el-tag type="info">{{ project.visibility==='PRIVATE'?'私人':'共享' }}</el-tag>
       </div>

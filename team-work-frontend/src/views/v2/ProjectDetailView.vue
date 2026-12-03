@@ -107,16 +107,27 @@ const taskForm = reactive({
 const filterStorageKey = computed(() => 'team-work:task-views:' + session.account?.id + ':' + projectId.value)
 const { filters } =
   useTaskFilters(filterStorageKey)
+const assigneeFilter = ref<number>()
+const stageFilter = ref<number>()
+const dueRange = ref<[string, string]>()
 const showAdvancedFilters = ref(false)
 const hasAdvancedFilters = computed(() => Boolean(
-  filters.status || filters.priority || overdueOnly.value,
+  filters.status || filters.priority || assigneeFilter.value || stageFilter.value || dueRange.value || overdueOnly.value,
 ))
 const assignableMembers = computed(() => session.members.filter(person => {
   const role = projectMembers.value.find(member => member.accountId === person.id)?.role
   return role !== 'VIEWER' && (project.value.visibility !== 'PRIVATE' || role || person.id === session.account?.id)
 }))
+const assignees = computed(() => new Map(tasks.value.map(task => [task.assigneeId, task.assigneeName || String(task.assigneeId)])))
+
+function resetDetailFilters() {
+  assigneeFilter.value = undefined
+  stageFilter.value = undefined
+  dueRange.value = undefined
+}
 
 watch(filterStorageKey, () => {
+  resetDetailFilters()
   overdueOnly.value = false
   showAdvancedFilters.value = false
 })
@@ -126,7 +137,10 @@ const filteredTasks = computed(() => {
   return tasks.value.filter((task) =>
     (!search || [task.title, task.assigneeName, task.description].some((text) => text?.toLowerCase().includes(search))) &&
     (!filters.status || task.status === filters.status) &&
-    (!filters.priority || task.priority === filters.priority),
+    (!filters.priority || task.priority === filters.priority) &&
+    (!assigneeFilter.value || task.assigneeId === assigneeFilter.value) &&
+    (!stageFilter.value || task.stageId === stageFilter.value) &&
+    (!dueRange.value || (task.dueDate && task.dueDate >= dueRange.value[0] && task.dueDate <= dueRange.value[1])),
   ).filter((task) => !overdueOnly.value || isOverdue(task, teamToday.value))
 })
 const statusCounts = computed(() => STATUS_OPTIONS.map((status) => ({
@@ -139,6 +153,7 @@ function drillStatus(status: string) {
   filters.status = filters.status === status ? '' : status
   filters.search = ''
   filters.priority = ''
+  resetDetailFilters()
   mode.value = 'list'
 }
 
@@ -147,6 +162,7 @@ function drillOverdue() {
   filters.status = ''
   filters.search = ''
   filters.priority = ''
+  resetDetailFilters()
   mode.value = 'list'
 }
 const boardColumns = computed(() => mode.value === 'stage'
@@ -549,6 +565,14 @@ async function removeProject() {
       <el-select v-model="filters.priority" aria-label="筛选优先级" placeholder="所有优先级" clearable>
         <el-option v-for="(label, value) in PRIORITY_LABELS" :key="value" :label="label" :value="value" />
       </el-select>
+      <el-select v-model="assigneeFilter" aria-label="筛选负责人" placeholder="所有负责人" clearable filterable>
+        <el-option v-for="[id, name] in assignees" :key="id" :label="name" :value="id" />
+      </el-select>
+      <el-select v-model="stageFilter" aria-label="筛选阶段" placeholder="所有阶段" clearable>
+        <el-option v-for="stage in stages" :key="stage.id" :label="stage.name" :value="stage.id" />
+      </el-select>
+      <el-date-picker v-model="dueRange" type="daterange" value-format="YYYY-MM-DD"
+        start-placeholder="截止日期从" end-placeholder="截止日期到" />
       <el-select v-model="selectedServerView" aria-label="保存的视图" placeholder="保存的视图" @change="applyServerView">
         <el-option v-for="view in sharedViews" :key="view.id" :label="`${view.name} · ${view.scope === 'SHARED' ? '共享' : '个人'}`" :value="view.id" />
       </el-select>
@@ -872,7 +896,7 @@ async function removeProject() {
 .col-title::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--status-color); }
 .col-title .el-button { margin-left: auto; }
 .count { background: #e1e7f3; border-radius: 10px; padding: 1px 7px; }
-.task-card {
+.task-card { position: relative;
   padding: 12px;
   margin-bottom: 9px;
   border: 1px solid #dfe6f1;
@@ -881,7 +905,7 @@ async function removeProject() {
   box-shadow: 0 1px 2px #2433500d;
 }
 .task-card:hover { border-color: #aaa7ee; }
-.task-card[draggable="true"] { cursor: grab; }
+.task-card:focus-within { border-color: #7773cb; }
 .task-top, .meta { justify-content: space-between; flex-wrap: wrap; color: #526583; font-size: 12px; }
 .task-title { display: inline-block; margin-top: 7px; color: #17233a; font-weight: 700; overflow-wrap: anywhere; text-decoration: none; }
 .task-description { margin: 6px 0 0; color: #526583; font-size: 13px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }

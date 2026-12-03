@@ -54,7 +54,7 @@ onMounted(load)
       <el-button v-if="session.isCreator" type="primary" @click="dialog = true">新建项目</el-button>
     </header>
 
-    <div v-if="projects.length" class="project-cards v2-stagger">
+    <div v-if="projects.length" class="v2-grid-projects v2-stagger">
       <div
         v-for="project in projects"
         :key="project.id"
@@ -68,7 +68,7 @@ onMounted(load)
       >
         <div class="project-heading">
           <span class="project-icon"><el-icon><Folder /></el-icon></span>
-          <strong>{{ project.name }}</strong>
+          <strong :title="project.name">{{ project.name }}</strong>
         </div>
         <div class="project-footer">
           <div class="project-properties">
@@ -81,6 +81,7 @@ onMounted(load)
             link
             aria-label="重命名项目"
             @click.stop="rename(project)"
+            @keydown.enter.stop
           >
             重命名
           </el-button>
@@ -94,50 +95,11 @@ onMounted(load)
 </template>
 
 <style scoped>
-.project-cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-}
-
-.v2-project-tile {
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  inline-size: max-content;
-  max-inline-size: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto;
-  gap: 12px;
-  min-width: 0;
-  padding: 12px 14px;
-}
-
-.project-heading {
-  display: flex;
-  align-items: center;
-  align-self: start;
-  gap: 12px;
-  min-width: 0;
-}
-
-.project-heading strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.project-footer,
-.project-properties {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
-.project-rename {
-  margin-inline-start: auto;
-}
-
+.v2-grid-projects { grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr)); }
+.v2-project-tile { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; }
+.project-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.project-footer, .project-properties { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.project-rename { margin-inline-start: auto; }
+.project-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; background: #eaf1ff; border-radius: 7px; }
 </style>

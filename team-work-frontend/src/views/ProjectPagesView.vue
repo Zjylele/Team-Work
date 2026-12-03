@@ -8,6 +8,7 @@ import { taskApi } from '../api/client'
 import { del, get, post, put } from '../api/http'
 import type { Task } from '../api/types'
 import { useSessionStore } from '../stores/session'
+import { parseProjectPageContent } from '../utils/projectPageContent'
 import '../styles/project-workspace.css'
 
 interface Page {
@@ -33,6 +34,13 @@ const search = ref('')
 const drawerOpen = ref(false)
 const teamToday = ref<string>()
 const calendarFailed = ref(false)
+const contentLimit = 16000
+const acceptanceTable = [
+  '| 功能编号 | 验收操作及预期结果 | 实测结果与证据位置 | 验收人及日期 | 结论 | 修正与复验 |',
+  '| --- | --- | --- | --- | --- | --- |',
+  '| F1 | 待填写 | 待填写 | 待填写 | 待验收 | 待填写 |',
+].join('\n')
+const previewBlocks = computed(() => parseProjectPageContent(selected.value?.content || '暂无正文'))
 
 const visiblePages = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
@@ -87,6 +95,15 @@ function edit(page?: Page) {
 function cancelEdit() {
   editing.value = false
   if (!selected.value) drawerOpen.value = false
+}
+
+function insertAcceptanceTable() {
+  const next = content.value ? content.value + '\n\n' + acceptanceTable : acceptanceTable
+  if (next.length > contentLimit) {
+    ElMessage.warning('正文剩余空间不足，无法插入验收表格')
+    return
+  }
+  content.value = next
 }
 
 async function save() {
@@ -214,14 +231,32 @@ watch(projectId, () => {
             <el-input v-model="title" maxlength="120" :disabled="busy" />
           </el-form-item>
           <el-form-item label="正文">
-            <el-input v-model="content" type="textarea" :rows="10" maxlength="16000" :disabled="busy" />
+            <div class="page-editor">
+              <div class="editor-toolbar">
+                <el-button size="small" :disabled="busy" @click="insertAcceptanceTable">插入验收表格</el-button>
+                <span>可编辑或粘贴 Markdown 表格，保存后查看表格效果。</span>
+              </div>
+              <el-input v-model="content" aria-label="正文" type="textarea" :rows="10" :maxlength="contentLimit" :disabled="busy" />
+            </div>
           </el-form-item>
           <el-button type="primary" native-type="submit" :loading="busy" :disabled="!title.trim()">保存</el-button>
           <el-button :disabled="busy" @click="cancelEdit">取消</el-button>
         </el-form>
         <article v-else-if="selected">
           <h2>{{ selected.title }}</h2>
-          <p class="page-content">{{ selected.content || '暂无正文' }}</p>
+          <template v-for="(block, index) in previewBlocks" :key="index">
+            <p v-if="block.kind === 'text'" class="page-content">{{ block.text }}</p>
+            <div v-else class="page-table">
+              <table>
+                <thead><tr><th v-for="(header, column) in block.headers" :key="column" scope="col">{{ header }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="(row, rowIndex) in block.rows" :key="rowIndex">
+                    <td v-for="(cell, column) in row" :key="column">{{ cell }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
           <template v-if="session.isCreator">
             <el-button :disabled="busy" @click="edit(selected)">编辑</el-button>
             <el-button type="danger" plain :loading="busy" @click="remove(selected)">删除</el-button>
@@ -267,6 +302,20 @@ watch(projectId, () => {
 .docs-entry small { display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .docs-preview { color: var(--pw-accent); font-size: 13px; font-weight: 600; }
 
+.page-editor { width: 100%; }
+.editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.editor-toolbar span { font-size: 13px; line-height: 1.5; }
+.page-table { overflow-x: auto; margin: 12px 0; }
+.page-table table { width: 100%; border-collapse: collapse; }
+.page-table th, .page-table td {
+  min-width: 80px;
+  padding: 8px 10px;
+  border: 1px solid var(--pw-border);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+.page-table th { background: var(--pw-tint); }
 .page-content {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -99,7 +99,7 @@ async function create() {
     <details v-else-if="templates.length">
         <summary>从模板创建（可选）</summary>
         <el-form-item label="项目模板">
-          <el-select v-model="form.templateId" clearable class="field">
+          <el-select v-model="form.templateId" clearable class="field" :class="{ 'empty-template': form.templateId == null }">
             <el-option v-for="template in templates" :key="template.id" :label="template.name" :value="template.id" />
           </el-select>
         </el-form-item>
@@ -116,6 +116,9 @@ async function create() {
 <style scoped>
 .intro { margin: 0 0 16px; color: var(--el-text-color-secondary); }
 .field { width: 100%; }
+#project-create-form :deep(.empty-template .el-select__placeholder > span) {
+  color: var(--field-placeholder-color) !important;
+}
 .template-error { margin: 0; color: var(--el-text-color-secondary); }
 summary { cursor: pointer; }
 details[open] summary { margin-bottom: 12px; }
