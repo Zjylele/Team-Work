@@ -267,7 +267,8 @@ watch(projectId, () => {
           <el-date-picker v-model="form.endDate" value-format="YYYY-MM-DD" type="date" />
         </el-form-item>
         <el-form-item label="关联任务">
-          <el-select v-model="selected" aria-label="关联任务" multiple filterable placement="top-start" placeholder="按任务编号或标题查找">
+          <el-select v-model="selected" class="plan-task-select" aria-label="关联任务" multiple filterable
+            placement="top-start" placeholder="按任务编号或标题查找">
             <el-option v-for="task in tasks" :key="task.id" :label="taskReference(task.id, task.title)" :value="task.id" />
           </el-select>
         </el-form-item>
@@ -278,6 +279,10 @@ watch(projectId, () => {
 </template>
 
 <style scoped>
+.plan-task-select :deep(.el-select__placeholder > span) {
+  color: var(--field-placeholder-color) !important;
+}
+
 .planning-content {
   display: grid;
   gap: 20px;
