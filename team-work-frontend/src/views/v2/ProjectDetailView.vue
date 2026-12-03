@@ -2,9 +2,10 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowRight, Bottom, Calendar, Delete, Grid, Operation, Plus, Setting, Tickets, Top, TrendCharts, User } from '@element-plus/icons-vue'
 import { projectApi, taskApi } from '../../api/client'
 import { ApiError } from '../../api/http'
-import type { Stage, Task } from '../../api/types'
+import type { ProjectField, ProjectMember, Stage, Task } from '../../api/types'
 import { useSessionStore } from '../../stores/session'
 import { STATUS_OPTIONS, statusLabel, statusType } from '../../utils/status'
 
@@ -13,6 +14,7 @@ import type { TaskPriority, TaskStatus } from '../../api/types'
 
 import { getCalendarContext, isOverdue } from '../../api/calendarContext'
 import { useTaskFilters } from '../../utils/taskFilters'
+import '../../styles/project-settings.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,15 +24,27 @@ const projectName = ref('')
 const project = ref<{visibility?: 'SHARED'|'PRIVATE'; role?: string}>({})
 const canMaintain = computed(() => Boolean(project.value.role && project.value.role !== 'VIEWER' && session.isCreator))
 const sharedViews = ref<{id:number;name:string;scope:'PERSONAL'|'SHARED';configJson:string}[]>([])
-const projectFields = ref<{id:number;name:string;type:'TEXT'|'SINGLE_SELECT'|'DATE';required:boolean;visible:boolean;sortOrder:number}[]>([])
+const projectFields = ref<ProjectField[]>([])
 const selectedServerView = ref<number | undefined>()
-const newFieldType = ref<'TEXT'|'SINGLE_SELECT'|'DATE'>('TEXT')
+const fieldTypes = { TEXT: { label: '文本', icon: Tickets }, SINGLE_SELECT: { label: '单选', icon: Operation }, DATE: { label: '日期', icon: Calendar } }
+const memberRoles = {
+  OWNER: { label: '所有者', description: '管理项目设置、成员与权限。' },
+  ADMIN: { label: '管理员', description: '协助维护项目资料与配置。' },
+  MEMBER: { label: '成员', description: '参与项目协作与任务推进。' },
+  VIEWER: { label: '只读', description: '可查看项目内容。' },
+}
+const canConfigureFields = computed(() => project.value.role === 'OWNER' || project.value.role === 'ADMIN')
+const newFieldType = ref<ProjectField['type']>('TEXT')
+const newFieldName = ref('')
 const fieldDialog = ref(false)
 const fieldSaving = ref(false)
 const fieldError = ref('')
 const fieldForm = reactive({ name: '', type: newFieldType.value, options: '' })
 const memberToAdd = ref<number>()
-const projectMembers = ref<{accountId:number;displayName:string;role:'OWNER'|'ADMIN'|'MEMBER'|'VIEWER'}[]>([])
+const projectMembers = ref<ProjectMember[]>([])
+const availableMembers = computed(() => session.members.filter(person => !projectMembers.value.some(member => member.accountId === person.id)))
+const savingMember = ref(false)
+const savingVisibility = ref(false)
 const settingsOpen = ref(false)
 const settingsTab = ref('stages')
 const draggedTask = ref<Task>()
@@ -86,6 +100,8 @@ const stages = ref<Stage[]>([])
 const stageNameDrafts = ref<Record<number, string>>({})
 const renamingStages = reactive(new Set<number>())
 const reorderingStages = ref(false)
+const draggedStageId = ref<number>()
+const stageDropId = ref<number>()
 const tasks = ref<Task[]>([])
 const overdueOnly = ref(false)
 const mode = ref<'list' | 'board' | 'stage'>('stage')
@@ -193,9 +209,15 @@ async function load(resetView = false) {
     projectName.value = ''
     stages.value = []
     stageNameDrafts.value = {}
+    draggedStageId.value = undefined
+    stageDropId.value = undefined
     tasks.value = []
     projectMembers.value = []
+    projectFields.value = []
     fieldDialog.value = false
+    newFieldName.value = ''
+    newFieldType.value = 'TEXT'
+    fieldError.value = ''
     settingsOpen.value = false
     stageDialog.value = false
     taskDialog.value = false
@@ -230,7 +252,21 @@ async function load(resetView = false) {
   }
 }
 
-async function setVisibility(value: 'SHARED'|'PRIVATE') { try { await projectApi.setVisibility(projectId.value, value); project.value = {...project.value, visibility:value}; ElMessage.success('项目可见范围已更新') } catch(e) { ElMessage.error(e instanceof ApiError ? e.message : '无法更新可见范围') } }
+async function setVisibility(value: 'SHARED' | 'PRIVATE') {
+  if (savingVisibility.value || project.value.role !== 'OWNER' || project.value.visibility === value) return
+  const id = projectId.value
+  savingVisibility.value = true
+  try {
+    await projectApi.setVisibility(id, value)
+    if (id !== projectId.value) return
+    project.value = { ...project.value, visibility: value }
+    ElMessage.success('项目可见范围已更新')
+  } catch (error) {
+    if (id === projectId.value) ElMessage.error(error instanceof ApiError ? error.message : '无法更新可见范围')
+  } finally {
+    savingVisibility.value = false
+  }
+}
 async function createSavedView() {
   try {
     const { value: name } = await ElMessageBox.prompt('视图名称', '保存当前视图')
@@ -270,10 +306,15 @@ function applyServerView(id: number) {
   }
 }
 async function deleteServerView() { const view=sharedViews.value.find(v=>v.id===selectedServerView.value); if(!view) return; try { await ElMessageBox.confirm(`删除视图“${view.name}”？`,'删除视图'); await projectApi.removeView(projectId.value,view.id); sharedViews.value=sharedViews.value.filter(v=>v.id!==view.id); selectedServerView.value=undefined; if (defaultView.value === view.id) { localStorage.removeItem(defaultViewKey.value); defaultView.value = undefined }; ElMessage.success('视图已删除') } catch(e) { if(e!=='cancel'&&e!=='close') ElMessage.error(e instanceof ApiError?e.message:'删除视图失败') } }
-function openFieldDialog() {
-  Object.assign(fieldForm, { name: '', type: newFieldType.value, options: '' })
+function submitFieldDraft() {
+  if (fieldSaving.value) return
+  Object.assign(fieldForm, { name: newFieldName.value, type: newFieldType.value, options: '' })
   fieldError.value = ''
-  fieldDialog.value = true
+  if (fieldForm.type === 'SINGLE_SELECT') {
+    fieldDialog.value = true
+    return
+  }
+  void addProjectField()
 }
 
 async function addProjectField() {
@@ -311,6 +352,7 @@ async function addProjectField() {
     const field = await projectApi.addField(id, { name, type, options })
     if (id !== projectId.value) return
     projectFields.value.push(field)
+    newFieldName.value = ''
     fieldDialog.value = false
     ElMessage.success('字段已添加')
   } catch (error) {
@@ -320,8 +362,27 @@ async function addProjectField() {
   }
 }
 
-async function changeMemberRole(accountId:number, role:'OWNER'|'ADMIN'|'MEMBER'|'VIEWER') { try { await projectApi.setMemberRole(projectId.value,accountId,role); projectMembers.value=await projectApi.members(projectId.value); ElMessage.success('成员角色已更新') } catch(e) { ElMessage.error(e instanceof ApiError?e.message:'无法更新成员角色') } }
-async function addMember() { if(!memberToAdd.value)return; try { await projectApi.setMemberRole(projectId.value,memberToAdd.value,'MEMBER');projectMembers.value=await projectApi.members(projectId.value);memberToAdd.value=undefined;ElMessage.success('成员已加入项目') } catch(e) { ElMessage.error(e instanceof ApiError?e.message:'无法添加成员') } }
+async function saveMemberRole(accountId: number, role: ProjectMember['role'], adding = false) {
+  if (savingMember.value || project.value.role !== 'OWNER') return
+  const id = projectId.value
+  savingMember.value = true
+  try {
+    await projectApi.setMemberRole(id, accountId, role)
+    const members = await projectApi.members(id)
+    if (id !== projectId.value) return
+    projectMembers.value = members
+    if (adding) memberToAdd.value = undefined
+    ElMessage.success(adding ? '成员已加入项目' : '成员角色已更新')
+  } catch (error) {
+    if (id === projectId.value) ElMessage.error(error instanceof ApiError ? error.message : '无法保存成员角色')
+  } finally {
+    savingMember.value = false
+  }
+}
+
+function addMember() {
+  if (memberToAdd.value !== undefined) void saveMemberRole(memberToAdd.value, 'MEMBER', true)
+}
 
 async function addStage() {
   const name = stageName.value.trim()
@@ -394,12 +455,42 @@ async function moveStage(index: number, delta: number) {
   }
 }
 
+function startStageDrag(event: DragEvent, stageId: number) {
+  if (!canMaintain.value || reorderingStages.value || addingStage.value || renamingStages.size) {
+    event.preventDefault()
+    return
+  }
+  draggedStageId.value = stageId
+  event.dataTransfer?.setData('text/plain', String(stageId))
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+}
+
+function hoverStage(event: DragEvent, stageId: number) {
+  if (draggedStageId.value === undefined) return
+  event.preventDefault()
+  stageDropId.value = stageId
+}
+
+function clearStageDrag() {
+  draggedStageId.value = undefined
+  stageDropId.value = undefined
+}
+
+function dropStage(event: DragEvent, index: number) {
+  if (draggedStageId.value === undefined) return
+  event.preventDefault()
+  const source = stages.value.findIndex(stage => stage.id === draggedStageId.value)
+  clearStageDrag()
+  if (source !== -1 && source !== index) void moveStage(source, index - source)
+}
+
 async function removeStage(stage: Stage) {
+  const id = projectId.value
   try {
     await projectApi.deleteStage(stage.id)
-    await load()
+    if (id === projectId.value) await load()
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法删除阶段')
+    if (id === projectId.value) ElMessage.error(error instanceof ApiError ? error.message : '无法删除阶段')
   }
 }
 
@@ -472,15 +563,18 @@ onMounted(() => {
 const deleting = ref(false)
 
 async function removeProject() {
-  if (deleting.value) return
+  if (!canMaintain.value || deleting.value) return
   deleting.value = true
+  const id = projectId.value
   try {
     await ElMessageBox.confirm('删除项目将同时删除所有阶段、任务及其评论和通知，且无法恢复。', '确认删除项目', {
       confirmButtonText: '确认删除',
       cancelButtonText: '取消',
       type: 'warning',
     })
-    await projectApi.remove(projectId.value)
+    if (id !== projectId.value) return
+    await projectApi.remove(id)
+    if (id !== projectId.value) return
     ElMessage.success('项目已删除')
     await router.replace('/projects')
   } catch (error) {
@@ -581,62 +675,191 @@ async function removeProject() {
       <el-button :disabled="!selectedServerView" @click="deleteServerView">移除所选视图</el-button>
       <el-button v-if="overdueOnly" @click="overdueOnly = false">清除逾期筛选</el-button>
     </div>
-    <el-drawer v-model="settingsOpen" title="项目设置" size="min(540px, 100vw)">
-      <el-tabs v-model="settingsTab">
-        <el-tab-pane label="项目阶段" name="stages">
-          <el-button v-if="canMaintain" @click="stageDialog = true">添加阶段</el-button>
-          <ul v-else><li v-for="stage in stages" :key="stage.id">{{ stage.name }}</li></ul>
-    <div v-if="canMaintain" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
-      <div v-for="(stage, index) in stages" :key="stage.id" class="stage-row">
-        <el-input
-          :model-value="stageNameDrafts[stage.id] ?? stage.name"
-          size="small"
-          maxlength="64"
-          :disabled="reorderingStages || renamingStages.has(stage.id)"
-          @update:model-value="stageNameDrafts[stage.id] = $event"
-          @change="renameStage(stage, $event)"
-        />
-        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === 0" @click="moveStage(index, -1)">上移</el-button>
-        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === stages.length - 1" @click="moveStage(index, 1)">下移</el-button>
-        <el-button size="small" :disabled="reorderingStages || renamingStages.has(stage.id)" @click="removeStage(stage)">删除空阶段</el-button>
-      </div>
-    </div>
+    <el-drawer v-model="settingsOpen" title="项目设置" class="project-settings-drawer" size="min(592px, 100vw)"
+      @closed="clearStageDrag">
+      <template #header="{ titleId }">
+        <div class="settings-heading">
+          <h2 :id="titleId" class="settings-title">项目设置</h2>
+          <p v-if="projectName" class="settings-project">{{ projectName }}</p>
+        </div>
+      </template>
 
+      <el-tabs v-model="settingsTab" class="settings-tabs">
+        <el-tab-pane name="stages">
+          <template #label>
+            <span class="settings-tab-label"><el-icon aria-hidden="true"><Grid /></el-icon>项目阶段</span>
+          </template>
+          <section class="settings-section" aria-label="阶段流程配置">
+            <header class="settings-section-head">
+              <div>
+                <h3>阶段流程配置</h3>
+                <p class="settings-description">调整阶段顺序会同步更新阶段看板。</p>
+              </div>
+              <el-button v-if="canMaintain" class="settings-primary" type="primary" :icon="Plus"
+                :disabled="reorderingStages" @click="stageDialog = true">添加阶段</el-button>
+            </header>
+            <ol v-if="stages.length" class="settings-stage-list">
+              <li v-for="(stage, index) in stages" :key="stage.id" class="stage-row"
+                :data-drop-target="stageDropId === stage.id && draggedStageId !== stage.id"
+                @dragover="hoverStage($event, stage.id)" @drop="dropStage($event, index)">
+                <span v-if="canMaintain" class="settings-stage-grip" title="拖动调整阶段顺序" aria-hidden="true"
+                  :draggable="!reorderingStages && !addingStage && !renamingStages.size"
+                  @dragstart="startStageDrag($event, stage.id)" @dragend="clearStageDrag"></span>
+                <span class="settings-stage-number" aria-hidden="true">{{ index + 1 }}</span>
+                <el-input v-if="canMaintain" :model-value="stageNameDrafts[stage.id] ?? stage.name"
+                  :aria-label="`阶段 ${index + 1} 名称`" maxlength="64"
+                  :disabled="reorderingStages || renamingStages.has(stage.id)"
+                  @update:model-value="stageNameDrafts[stage.id] = $event" @change="renameStage(stage, $event)" />
+                <span v-else>{{ stage.name }}</span>
+                <div v-if="canMaintain" class="settings-stage-actions">
+                  <el-button class="settings-icon-button" text :icon="Top" aria-label="上移" title="上移阶段"
+                    :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === 0"
+                    @click="moveStage(index, -1)" />
+                  <el-button class="settings-icon-button" text :icon="Bottom" aria-label="下移" title="下移阶段"
+                    :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === stages.length - 1"
+                    @click="moveStage(index, 1)" />
+                  <el-button class="settings-icon-button settings-icon-danger" text :icon="Delete" aria-label="删除空阶段"
+                    :title="tasks.some(task => task.stageId === stage.id) ? '请先移出阶段中的任务' : '删除空阶段'"
+                    :disabled="reorderingStages || renamingStages.has(stage.id) || tasks.some(task => task.stageId === stage.id)"
+                    @click="removeStage(stage)" />
+                </div>
+              </li>
+            </ol>
+            <p v-else class="settings-empty">暂无项目阶段</p>
+          </section>
         </el-tab-pane>
-        <el-tab-pane label="自定义字段" name="fields">
-    <section class="v2-card" style="padding:12px;margin:12px 0" aria-label="项目自定义字段">
-      <strong>项目字段</strong><el-select v-if="project.role === 'OWNER' || project.role === 'ADMIN'" v-model="newFieldType" size="small" style="width:150px;margin-left:8px"><el-option label="文本" value="TEXT"/><el-option label="单选" value="SINGLE_SELECT"/><el-option label="日期" value="DATE"/></el-select><el-button v-if="project.role === 'OWNER' || project.role === 'ADMIN'" link @click="openFieldDialog">添加字段</el-button>
-      <el-tag v-for="field in projectFields" :key="field.id" style="margin:6px">{{ field.name }} · {{ field.type }}</el-tag>
-    </section>
-        </el-tab-pane>
-        <el-tab-pane label="成员与角色" name="members">
-    <section class="v2-card" style="padding:12px;margin:12px 0" aria-label="项目成员">
-      <strong>项目成员与角色</strong>
-      <el-select v-if="project.role === 'OWNER'" v-model="memberToAdd" filterable placeholder="添加团队成员" size="small" style="margin:8px"><el-option v-for="p in session.members.filter(x=>!projectMembers.some(m=>m.accountId===x.id))" :key="p.id" :label="p.displayName" :value="p.id"/></el-select><el-button v-if="project.role === 'OWNER'" size="small" :disabled="!memberToAdd" @click="addMember">添加</el-button>
-      <div v-for="member in projectMembers" :key="member.accountId" style="display:flex;align-items:center;gap:10px;margin-top:8px">
-        <span style="min-width:140px">{{ member.displayName }}</span>
-        <el-select :model-value="member.role" size="small" style="width:150px" :disabled="project.role !== 'OWNER' || member.role === 'OWNER'" @change="changeMemberRole(member.accountId,$event)">
-          <el-option label="管理员" value="ADMIN"/><el-option label="成员" value="MEMBER"/><el-option label="只读" value="VIEWER"/>
-        </el-select>
-      </div>
-    </section>
 
+        <el-tab-pane name="fields">
+          <template #label>
+            <span class="settings-tab-label"><el-icon aria-hidden="true"><Operation /></el-icon>自定义字段</span>
+          </template>
+          <section class="settings-section" aria-label="项目自定义字段">
+            <header class="settings-section-head">
+              <div>
+                <h3>项目字段定义</h3>
+                <p class="settings-description">为项目任务补充需要跟踪的信息。</p>
+              </div>
+            </header>
+            <form v-if="canConfigureFields" class="settings-card settings-field-form" @submit.prevent="submitFieldDraft">
+              <h4 class="settings-inline-heading">新增项目字段</h4>
+              <div class="settings-inline-form">
+                <el-input v-model="newFieldName" aria-label="字段名称" placeholder="字段名称（如：拾获地点）"
+                  maxlength="64" :disabled="fieldSaving" />
+                <el-select v-model="newFieldType" aria-label="字段类型" :disabled="fieldSaving">
+                  <el-option v-for="(type, key) in fieldTypes" :key="key" :label="type.label" :value="key" />
+                </el-select>
+                <el-button class="settings-primary" type="primary" native-type="submit" :icon="Plus"
+                  :loading="fieldSaving">添加字段</el-button>
+              </div>
+              <el-alert v-if="fieldError && !fieldDialog" :title="fieldError" type="error" :closable="false" show-icon />
+            </form>
+            <div>
+              <h4 class="settings-list-heading">项目字段（{{ projectFields.length }}）</h4>
+              <ul v-if="projectFields.length" class="settings-list">
+                <li v-for="field in projectFields" :key="field.id" class="settings-list-row">
+                  <el-icon aria-hidden="true"><component :is="fieldTypes[field.type].icon" /></el-icon>
+                  <span>{{ field.name }}</span>
+                  <span class="settings-type-tag">{{ fieldTypes[field.type].label }}</span>
+                </li>
+              </ul>
+              <p v-else class="settings-empty">暂无自定义字段</p>
+            </div>
+          </section>
         </el-tab-pane>
-        <el-tab-pane label="常规" name="general">
-          <div class="settings-controls">
-            <label v-if="project.role === 'OWNER'">
-              项目可见范围
-              <el-select :model-value="project.visibility || 'SHARED'" @change="setVisibility">
-                <el-option label="团队共享" value="SHARED" />
-                <el-option label="仅自己可见" value="PRIVATE" />
+
+        <el-tab-pane name="members">
+          <template #label>
+            <span class="settings-tab-label"><el-icon aria-hidden="true"><User /></el-icon>成员与角色</span>
+          </template>
+          <section class="settings-section" aria-label="项目成员">
+            <header class="settings-section-head">
+              <div>
+                <h3>项目成员与角色</h3>
+                <p class="settings-description">管理参与本项目的团队成员及其操作权限。</p>
+              </div>
+            </header>
+            <form v-if="project.role === 'OWNER'" class="settings-card settings-inline-form" @submit.prevent="addMember">
+              <el-select v-model="memberToAdd" filterable aria-label="添加团队成员"
+                :class="{ 'settings-member-picker-empty': memberToAdd === undefined }"
+                :placeholder="availableMembers.length ? '添加团队成员' : '暂无可添加的团队成员'" :disabled="savingMember">
+                <el-option v-for="person in availableMembers" :key="person.id" :label="person.displayName" :value="person.id" />
               </el-select>
-            </label>
-            <router-link :to="{ name: 'project-planning', params: { projectId } }">周期与模块</router-link>
-            <router-link :to="{ name: 'project-operations', params: { projectId } }">计划基线与运营</router-link>
-            <el-button v-if="session.isCreator" type="danger" plain :loading="deleting" @click="removeProject">删除项目</el-button>
-          </div>
+              <el-button class="settings-primary" type="primary" native-type="submit" :icon="User"
+                :disabled="memberToAdd === undefined" :loading="savingMember">添加</el-button>
+            </form>
+            <div>
+              <h4 class="settings-list-heading">项目成员列表（{{ projectMembers.length }}）</h4>
+              <ul v-if="projectMembers.length" class="settings-list">
+                <li v-for="member in projectMembers" :key="member.accountId" class="settings-list-row settings-member-row">
+                  <span class="settings-avatar" :data-owner="member.role === 'OWNER'" aria-hidden="true">{{ member.displayName.slice(0, 2) }}</span>
+                  <div class="settings-member-info">
+                    <strong>{{ member.displayName }}</strong>
+                    <span class="settings-description">{{ memberRoles[member.role].description }}</span>
+                  </div>
+                  <el-select v-if="project.role === 'OWNER' && member.role !== 'OWNER'" :model-value="member.role"
+                    class="settings-member-role" :aria-label="`${member.displayName}的项目角色`" :disabled="savingMember"
+                    @change="saveMemberRole(member.accountId, $event)">
+                    <el-option :label="memberRoles.ADMIN.label" value="ADMIN" />
+                    <el-option :label="memberRoles.MEMBER.label" value="MEMBER" />
+                    <el-option :label="memberRoles.VIEWER.label" value="VIEWER" />
+                  </el-select>
+                  <span v-else class="settings-readonly-role">{{ memberRoles[member.role].label }}</span>
+                </li>
+              </ul>
+              <p v-else class="settings-empty">暂无项目成员</p>
+            </div>
+          </section>
+        </el-tab-pane>
+
+        <el-tab-pane name="general">
+          <template #label>
+            <span class="settings-tab-label"><el-icon aria-hidden="true"><Setting /></el-icon>常规</span>
+          </template>
+          <section class="settings-section" aria-label="常规设置">
+            <div class="settings-card settings-visibility">
+              <div>
+                <h3>项目可见范围</h3>
+                <p class="settings-description">决定团队内其他成员是否可以浏览本项目。</p>
+              </div>
+              <el-select :model-value="project.visibility || 'SHARED'" aria-label="项目可见范围"
+                :disabled="project.role !== 'OWNER' || savingVisibility" @change="setVisibility">
+                <el-option label="团队共享" value="SHARED" />
+                <el-option label="仅项目成员可见" value="PRIVATE" />
+              </el-select>
+            </div>
+            <div>
+              <h3 class="settings-list-heading">扩展配置</h3>
+              <div class="settings-links">
+                <router-link class="settings-card settings-link" :to="{ name: 'project-planning', params: { projectId } }">
+                  <el-icon aria-hidden="true"><Grid /></el-icon>
+                  <span><strong>周期与模块</strong><span class="settings-description">管理迭代、模块和里程碑。</span></span>
+                  <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+                </router-link>
+                <router-link class="settings-card settings-link" :to="{ name: 'project-operations', params: { projectId } }">
+                  <el-icon aria-hidden="true"><TrendCharts /></el-icon>
+                  <span><strong>计划基线与运营</strong><span class="settings-description">管理项目基线、审批和工时。</span></span>
+                  <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+                </router-link>
+              </div>
+            </div>
+            <div v-if="canMaintain" class="settings-card settings-danger">
+              <div>
+                <h3>删除项目</h3>
+                <p class="settings-description">删除后，项目中的阶段、任务及相关记录无法恢复。</p>
+              </div>
+              <el-button class="settings-danger-button" type="danger" :loading="deleting"
+                @click="removeProject">删除项目</el-button>
+            </div>
+          </section>
         </el-tab-pane>
       </el-tabs>
+
+      <template #footer>
+        <div class="settings-footer">
+          <span class="settings-description">更改会自动保存至当前项目。</span>
+          <el-button class="settings-close" @click="settingsOpen = false">关闭</el-button>
+        </div>
+      </template>
     </el-drawer>
 
     <div v-if="mode === 'list'" class="v2-table-panel">
@@ -714,7 +937,8 @@ async function removeProject() {
       <p v-if="!boardColumns.length" class="column-empty">暂无阶段</p>
     </div>
 
-    <el-dialog v-model="fieldDialog" append-to-body title="添加项目字段" width="420px"
+    <el-dialog v-model="fieldDialog" append-to-body title="添加项目字段" width="min(420px, calc(100vw - 32px))"
+      @closed="fieldError = ''"
       :show-close="!fieldSaving" :close-on-click-modal="false" :close-on-press-escape="!fieldSaving">
       <el-form label-position="top" :disabled="fieldSaving" @submit.prevent="addProjectField">
         <el-form-item label="字段名称" for="project-field-name">
@@ -914,8 +1138,5 @@ async function removeProject() {
 .meta { border-top: 1px solid #edf0f6; margin-top: 10px; padding: 8px 0; }
 .overdue { color: #b42639; font-weight: 700; }
 .column-empty { color: #526583; font-size: 13px; }
-.stage-row, .settings-controls { display: flex; gap: 8px; margin-top: 10px; }
-.stage-row { flex-wrap: wrap; }
-.settings-controls { flex-direction: column; align-items: flex-start; }
 .v2-table-panel { overflow-x: auto; }
 </style>
