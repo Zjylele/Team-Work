@@ -741,6 +741,7 @@ async function removeProject() {
     </el-dialog>
 
     <el-dialog v-model="taskDialog" title="新建任务" width="min(440px, calc(100vw - 32px))">
+      <p class="task-number-hint">任务编号由系统生成，创建后显示在看板卡片上。</p>
       <el-form label-position="top">
         <el-form-item label="标题" required>
           <el-input v-model="taskForm.title" maxlength="128" />
@@ -882,6 +883,7 @@ async function removeProject() {
   --status-color: #7788a3;
 }
 .add-stage { flex: none; }
+.task-number-hint { margin: 0 0 14px; font-size: 13px; }
 .task-planning summary { cursor: pointer; }
 .task-planning[open] summary { margin-bottom: 12px; }
 .col[data-status="DOING"] { --status-color: #347af0; }

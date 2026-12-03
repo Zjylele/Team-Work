@@ -11,6 +11,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.UUID;
+
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -122,6 +124,42 @@ class SchedulePortfolioFlowTest {
         return id(postJson(session, url + "/tasks", """
                 {"title":"%s","stageId":%s,"assigneeId":%s}
                 """.formatted(title, stage, assignee)), "$.id");
+    }
+
+    @Test
+    void createsPlansWithOptionalTasksAndRejectsTasksFromAnotherProject() throws Exception {
+        MockHttpSession owner = register("planowner" + UUID.randomUUID().toString().substring(0, 8));
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        var existingTeams = jdbc.queryForList("SELECT id FROM team", Long.class);
+        if (existingTeams.isEmpty()) {
+            postJson(owner, "/api/team", "{\"name\":\"Plan link test\"}").andExpect(status().isOk());
+        } else {
+            jdbc.update("INSERT INTO team_member (team_id, account_id, role, created_at) VALUES (?, ?, 'CREATOR', NOW())",
+                    existingTeams.getFirst(), Long.parseLong(ownerId));
+        }
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Planning test\"}"), "$.id");
+        String anotherProject = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Other work\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Testing\"}"), "$.id");
+        String anotherStage = id(postJson(owner, anotherProject + "/stages", "{\"name\":\"Testing\"}"), "$.id");
+        String linked = createTask(owner, project, stage, ownerId, "Linked task");
+        String unrelated = createTask(owner, anotherProject, anotherStage, ownerId, "Task from another project");
+        String endpoint = project + "/planning";
+
+        postJson(owner, endpoint, """
+                {"kind":"MODULE","name":"Linked module","description":"","taskIds":[%s]}
+                """.formatted(linked)).andExpect(status().isOk());
+        mvc.perform(get(endpoint).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].taskIds[0]").value(Long.parseLong(linked)));
+
+        postJson(owner, endpoint, """
+                {"kind":"MILESTONE","name":"Legacy milestone","description":"","endDate":"2026-12-11"}
+                """).andExpect(status().isOk());
+        mvc.perform(get(endpoint).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].taskIds", hasSize(0)));
+
+        postJson(owner, endpoint, """
+                {"kind":"MODULE","name":"Invalid module","description":"","taskIds":[%s,%s]}
+                """.formatted(linked, unrelated)).andExpect(status().isBadRequest());
     }
 
     private String dependency(String predecessor, String successor) {

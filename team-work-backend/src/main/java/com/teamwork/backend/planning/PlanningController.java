@@ -39,7 +39,9 @@ public class PlanningController {
     public void create(@PathVariable long projectId, @Valid @RequestBody Form form) {
         authorize(projectId);
         validateDates(form);
-        plans.create(projectId, form);
+        var plan = new PlanningMapper.NewPlan(projectId, form);
+        plans.create(plan);
+        linkTasks(projectId, plan.getId(), form.taskIds());
     }
 
     @PutMapping("/{planId}")
@@ -51,7 +53,11 @@ public class PlanningController {
             throw new ApiException(404, "计划不存在");
         }
         plans.clearTasks(planId);
-        for (Long taskId : change.taskIds()) {
+        linkTasks(projectId, planId, change.taskIds());
+    }
+
+    private void linkTasks(long projectId, long planId, Set<Long> taskIds) {
+        for (Long taskId : taskIds) {
             if (plans.addTask(projectId, planId, taskId) == 0) {
                 throw new ApiException(400, "任务不属于当前项目或已删除");
             }
@@ -86,6 +92,11 @@ public class PlanningController {
     public record Form(@NotNull @Pattern(regexp = "CYCLE|MODULE|MILESTONE") String kind,
                        @NotBlank @Size(max = 80) String name,
                        @NotNull @Size(max = 1000) String description,
-                       LocalDate startDate, LocalDate endDate) {}
+                       LocalDate startDate, LocalDate endDate,
+                       @Size(max = 1000) Set<@NotNull Long> taskIds) {
+        public Form {
+            if (taskIds == null) taskIds = Set.of();
+        }
+    }
     public record Change(@NotNull @Valid Form form, @NotNull @Size(max = 1000) Set<@NotNull Long> taskIds) {}
 }
