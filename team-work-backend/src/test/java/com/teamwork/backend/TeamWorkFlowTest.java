@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -118,6 +119,41 @@ class TeamWorkFlowTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"" + name + "\",\"templateId\":2}"))
                 .andExpect(status().isOk()).andReturn(), "$.id");
+    }
+
+    @Test
+    void reordersStagesWithTiedSortValuesAndRejectsAnIncompleteOrder() throws Exception {
+        MockHttpSession owner = register("stageowner", "password1", "阶段负责人");
+        mockMvc.perform(post("/api/team").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"排序测试团队\"}"))
+                .andExpect(status().isOk());
+        String projectId = createTemplateProject(owner, "阶段排序");
+        String stagesPath = "/api/projects/" + projectId + "/stages";
+        MvcResult original = mockMvc.perform(get(stagesPath).session(owner))
+                .andExpect(jsonPath("$", hasSize(4))).andReturn();
+        String first = read(original, "$[0].id");
+        String second = read(original, "$[1].id");
+        String third = read(original, "$[2].id");
+        String fourth = read(original, "$[3].id");
+
+        mockMvc.perform(patch("/api/stages/" + first).session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"sortOrder\":2}"))
+                .andExpect(status().isOk());
+
+        String reordered = "{\"stageIds\":[%s,%s,%s,%s]}".formatted(second, first, third, fourth);
+        mockMvc.perform(put(stagesPath + "/order").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(reordered))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].name", contains("开发", "需求分析", "验证", "交付")))
+                .andExpect(jsonPath("$[*].sortOrder", contains(1, 2, 3, 4)));
+
+        mockMvc.perform(put(stagesPath + "/order").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stageIds\":[%s,%s,%s,%s]}".formatted(first, second, third, third)))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get(stagesPath).session(owner))
+                .andExpect(jsonPath("$[*].name", contains("开发", "需求分析", "验证", "交付")))
+                .andExpect(jsonPath("$[*].sortOrder", contains(1, 2, 3, 4)));
     }
 
     @Test

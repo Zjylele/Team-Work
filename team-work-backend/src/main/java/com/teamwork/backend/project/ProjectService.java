@@ -9,10 +9,15 @@ import com.teamwork.backend.team.TeamMemberMapper;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class ProjectService {
@@ -177,26 +182,55 @@ public class ProjectService {
                 .toList();
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public StageView addStage(TeamMember creator, Long projectId, String name) {
-        Project project = requireAccessible(projectId, creator);
-        requireWritable(projectId, creator);
-        Integer maxOrder = stages.selectList(new LambdaQueryWrapper<Stage>().eq(Stage::getProjectId, project.getId()))
+        lockWritableProject(projectId, creator);
+        Integer maxOrder = stages.selectList(new LambdaQueryWrapper<Stage>().eq(Stage::getProjectId, projectId))
                 .stream()
                 .map(Stage::getSortOrder)
                 .max(Integer::compareTo)
                 .orElse(0);
         Stage stage = new Stage();
-        stage.setProjectId(project.getId());
+        stage.setProjectId(projectId);
         stage.setName(name);
         stage.setSortOrder(maxOrder + 1);
         stages.insert(stage);
         return StageView.from(stage);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public List<StageView> reorderStages(TeamMember creator, Long projectId, List<Long> stageIds) {
+        lockWritableProject(projectId, creator);
+        var currentStages = stages.selectList(new LambdaQueryWrapper<Stage>()
+                        .eq(Stage::getProjectId, projectId).last("FOR UPDATE"))
+                .stream().collect(Collectors.toMap(Stage::getId, Function.identity()));
+        if (stageIds.size() != currentStages.size() || !currentStages.keySet().equals(new HashSet<>(stageIds))) {
+            throw new ApiException(409, "阶段已变化，请刷新后重试");
+        }
+
+        List<StageView> orderedStages = new ArrayList<>(stageIds.size());
+        for (int index = 0; index < stageIds.size(); index++) {
+            Stage stage = currentStages.get(stageIds.get(index));
+            int sortOrder = index + 1;
+            if (stage.getSortOrder() != sortOrder) {
+                stage.setSortOrder(sortOrder);
+                stages.updateById(stage);
+            }
+            orderedStages.add(StageView.from(stage));
+        }
+        return orderedStages;
+    }
+
+    private void lockWritableProject(Long projectId, TeamMember creator) {
+        requireWritable(projectId, creator);
+        if (projects.lock(projectId) == null) {
+            throw new ApiException(404, "项目不存在");
+        }
+    }
+
     @Transactional
     public StageView updateStage(TeamMember creator, Long stageId, String name, Integer sortOrder) {
-        Stage stage = requireStage(creator, stageId);
+        Stage stage = lockStage(stageId);
         requireWritable(stage.getProjectId(), creator);
         if (name == null && sortOrder == null) {
             throw new ApiException(400, "请提供阶段名称或顺序");
@@ -216,11 +250,7 @@ public class ProjectService {
 
     @Transactional
     public void deleteStage(TeamMember creator, Long stageId) {
-        Stage stage = stages.selectOne(new LambdaQueryWrapper<Stage>()
-                .eq(Stage::getId, stageId).last("FOR UPDATE"));
-        if (stage == null) {
-            throw new ApiException(404, "阶段不存在");
-        }
+        Stage stage = lockStage(stageId);
         requireInTeam(stage.getProjectId(), creator.getTeamId());
         requireWritable(stage.getProjectId(), creator);
         if (tasks.selectOne(new LambdaQueryWrapper<TaskItem>()
@@ -228,6 +258,15 @@ public class ProjectService {
             throw new ApiException(409, "阶段下还有任务，不能删除");
         }
         stages.deleteById(stage.getId());
+    }
+
+    private Stage lockStage(Long stageId) {
+        Stage stage = stages.selectOne(new LambdaQueryWrapper<Stage>()
+                .eq(Stage::getId, stageId).last("FOR UPDATE"));
+        if (stage == null) {
+            throw new ApiException(404, "阶段不存在");
+        }
+        return stage;
     }
 
     public Stage requireStage(TeamMember member, Long stageId) {

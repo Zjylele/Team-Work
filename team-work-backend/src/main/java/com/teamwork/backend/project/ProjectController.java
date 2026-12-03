@@ -4,6 +4,7 @@ import com.teamwork.backend.common.CurrentAccount;
 import com.teamwork.backend.team.TeamMember;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -77,6 +78,11 @@ public class ProjectController {
         return projectService.addStage(currentAccount.requireCreator(), projectId, request.name());
     }
 
+    @PutMapping("/api/projects/{projectId}/stages/order")
+    public List<ProjectService.StageView> reorderStages(@PathVariable Long projectId, @Valid @RequestBody StageOrderRequest request) {
+        return projectService.reorderStages(currentAccount.requireCreator(), projectId, request.stageIds());
+    }
+
     @PatchMapping("/api/stages/{stageId}")
     public ProjectService.StageView updateStage(@PathVariable Long stageId, @RequestBody StageUpdate request) {
         return projectService.updateStage(currentAccount.requireCreator(), stageId, request.name(), request.sortOrder());
@@ -107,6 +113,7 @@ public class ProjectController {
 
     public record StageUpdate(String name, Integer sortOrder) {
     }
+    public record StageOrderRequest(@NotNull List<@NotNull Long> stageIds) {}
     public record VisibilityRequest(String visibility) {}
     public record RoleRequest(String role) {}
 }

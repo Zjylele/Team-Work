@@ -50,8 +50,14 @@ function setDefaultView() {
   ElMessage.success('已设为此浏览器的默认视图')
 }
 
+function canMoveTask(task: Task, target: number | TaskStatus) {
+  return typeof target === 'number'
+    ? task.stageId !== target
+    : task.status !== 'REVIEW' && target !== 'REVIEW' && task.status !== target
+}
+
 async function moveTask(task: Task, target: number | TaskStatus) {
-  if (moving.has(task.id) || (typeof target === 'number' ? task.stageId === target : task.status === target)) return
+  if (moving.has(task.id) || !canMoveTask(task, target)) return
   moving.add(task.id)
   const id = projectId.value
   try {
@@ -67,7 +73,7 @@ async function moveTask(task: Task, target: number | TaskStatus) {
 }
 
 function dropTask(event: DragEvent, target: number | TaskStatus) {
-  if (!draggedTask.value) return
+  if (!draggedTask.value || !canMoveTask(draggedTask.value, target)) return
   event.preventDefault()
   void moveTask(draggedTask.value, target)
   draggedTask.value = undefined
@@ -77,6 +83,9 @@ const newTaskStatus = ref<TaskStatus>('TODO')
 const creatingTask = ref(false)
 const stayOnBoard = ref(false)
 const stages = ref<Stage[]>([])
+const stageNameDrafts = ref<Record<number, string>>({})
+const renamingStages = reactive(new Set<number>())
+const reorderingStages = ref(false)
 const tasks = ref<Task[]>([])
 const overdueOnly = ref(false)
 const mode = ref<'list' | 'board' | 'stage'>('stage')
@@ -150,6 +159,7 @@ const boardColumns = computed(() => mode.value === 'stage'
     ...status,
     tasks: filteredTasks.value.filter((task) => task.status === status.value),
   })))
+const taskMoveTargets = computed(() => boardColumns.value.filter(column => column.value !== 'REVIEW'))
 
 
 function rememberFromTasks() {
@@ -166,6 +176,7 @@ async function load(resetView = false) {
     project.value = {}
     projectName.value = ''
     stages.value = []
+    stageNameDrafts.value = {}
     tasks.value = []
     projectMembers.value = []
     fieldDialog.value = false
@@ -204,8 +215,44 @@ async function load(resetView = false) {
 }
 
 async function setVisibility(value: 'SHARED'|'PRIVATE') { try { await projectApi.setVisibility(projectId.value, value); project.value = {...project.value, visibility:value}; ElMessage.success('项目可见范围已更新') } catch(e) { ElMessage.error(e instanceof ApiError ? e.message : '无法更新可见范围') } }
-async function createSavedView() { try { const {value} = await ElMessageBox.prompt('视图名称','保存当前视图'); const scope=await ElMessageBox.prompt('输入 PERSONAL 或 SHARED','视图范围',{inputValue:'PERSONAL',inputValidator:v=>['PERSONAL','SHARED'].includes(v.toUpperCase())||'请输入 PERSONAL 或 SHARED'}); const view=await projectApi.saveView(projectId.value,{name:value.trim(),scope:scope.value.toUpperCase() as 'PERSONAL'|'SHARED',configJson:JSON.stringify({...filters,mode:mode.value})}); sharedViews.value.push(view); selectedServerView.value = view.id; ElMessage.success('视图已保存') } catch(e) { if(e !== 'cancel' && e !== 'close') ElMessage.error(e instanceof ApiError ? e.message : '保存视图失败') } }
-function applyServerView(id:number) { const view=sharedViews.value.find(v=>v.id===id); if(!view) return; try { const cfg=JSON.parse(view.configJson); Object.assign(filters,{search:cfg.search||'',status:cfg.status||'',priority:cfg.priority||''}); if(['list','board','stage'].includes(cfg.mode)) mode.value=cfg.mode } catch { ElMessage.error('视图配置无效') } }
+async function createSavedView() {
+  try {
+    const { value: name } = await ElMessageBox.prompt('视图名称', '保存当前视图')
+    const { value: scope } = await ElMessageBox.prompt('输入 PERSONAL 或 SHARED', '视图范围', {
+      inputValue: 'PERSONAL',
+      inputValidator: value => ['PERSONAL', 'SHARED'].includes(value.toUpperCase()) || '请输入 PERSONAL 或 SHARED',
+    })
+    const view = await projectApi.saveView(projectId.value, {
+      name: name.trim(),
+      scope: scope.toUpperCase() as 'PERSONAL' | 'SHARED',
+      configJson: JSON.stringify({ ...filters, mode: mode.value, overdueOnly: overdueOnly.value }),
+    })
+    sharedViews.value.push(view)
+    selectedServerView.value = view.id
+    ElMessage.success('视图已保存')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error instanceof ApiError ? error.message : '保存视图失败')
+    }
+  }
+}
+
+function applyServerView(id: number) {
+  const view = sharedViews.value.find(item => item.id === id)
+  if (!view) return
+  try {
+    const config = JSON.parse(view.configJson)
+    Object.assign(filters, {
+      search: config.search || '',
+      status: config.status || '',
+      priority: config.priority || '',
+    })
+    overdueOnly.value = config.overdueOnly === true
+    if (['list', 'board', 'stage'].includes(config.mode)) mode.value = config.mode
+  } catch {
+    ElMessage.error('视图配置无效')
+  }
+}
 async function deleteServerView() { const view=sharedViews.value.find(v=>v.id===selectedServerView.value); if(!view) return; try { await ElMessageBox.confirm(`删除视图“${view.name}”？`,'删除视图'); await projectApi.removeView(projectId.value,view.id); sharedViews.value=sharedViews.value.filter(v=>v.id!==view.id); selectedServerView.value=undefined; if (defaultView.value === view.id) { localStorage.removeItem(defaultViewKey.value); defaultView.value = undefined }; ElMessage.success('视图已删除') } catch(e) { if(e!=='cancel'&&e!=='close') ElMessage.error(e instanceof ApiError?e.message:'删除视图失败') } }
 function openFieldDialog() {
   Object.assign(fieldForm, { name: '', type: newFieldType.value, options: '' })
@@ -262,7 +309,7 @@ async function addMember() { if(!memberToAdd.value)return; try { await projectAp
 
 async function addStage() {
   const name = stageName.value.trim()
-  if (!name || addingStage.value) return
+  if (!name || addingStage.value || reorderingStages.value) return
   const id = projectId.value
   addingStage.value = true
   try {
@@ -279,21 +326,55 @@ async function addStage() {
   }
 }
 
-async function renameStage(stage: Stage) {
+async function renameStage(stage: Stage, draft: string) {
+  if (renamingStages.has(stage.id)) return
+
+  const name = draft.trim()
+  if (!name || name === stage.name) {
+    delete stageNameDrafts.value[stage.id]
+    if (!name) ElMessage.error('请填写阶段名称')
+    return
+  }
+
+  const id = projectId.value
+  renamingStages.add(stage.id)
   try {
-    await projectApi.updateStage(stage.id, { name: stage.name })
+    const updated = await projectApi.updateStage(stage.id, { name })
+    if (id !== projectId.value) return
+    const currentStage = stages.value.find(item => item.id === updated.id)
+    if (currentStage) currentStage.name = updated.name
     ElMessage.success('阶段已更新')
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法更新阶段')
+    if (id === projectId.value) {
+      ElMessage.error(error instanceof ApiError ? error.message : '无法更新阶段')
+    }
+  } finally {
+    if (id === projectId.value) delete stageNameDrafts.value[stage.id]
+    renamingStages.delete(stage.id)
   }
 }
 
-async function moveStage(stage: Stage, delta: number) {
+async function moveStage(index: number, delta: number) {
+  if (reorderingStages.value || addingStage.value || renamingStages.size) return
+  const target = index + delta
+  if (target < 0 || target >= stages.value.length) return
+
+  const stageIds = stages.value.map(stage => stage.id)
+  const [stageId] = stageIds.splice(index, 1)
+  if (stageId === undefined) return
+  stageIds.splice(target, 0, stageId)
+
+  const id = projectId.value
+  reorderingStages.value = true
   try {
-    await projectApi.updateStage(stage.id, { sortOrder: stage.sortOrder + delta })
-    await load()
+    const updatedStages = await projectApi.reorderStages(id, stageIds)
+    if (id === projectId.value) stages.value = updatedStages
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法调整顺序')
+    if (id === projectId.value) {
+      ElMessage.error(error instanceof ApiError ? error.message : '无法调整顺序')
+    }
+  } finally {
+    reorderingStages.value = false
   }
 }
 
@@ -482,11 +563,18 @@ async function removeProject() {
           <el-button v-if="canMaintain" @click="stageDialog = true">添加阶段</el-button>
           <ul v-else><li v-for="stage in stages" :key="stage.id">{{ stage.name }}</li></ul>
     <div v-if="canMaintain" class="stages v2-card" style="padding: 12px; margin-bottom: 16px">
-      <div v-for="stage in stages" :key="stage.id" class="stage-row">
-        <el-input v-model="stage.name" size="small" @change="renameStage(stage)" />
-        <el-button size="small" @click="moveStage(stage, -1)">上移</el-button>
-        <el-button size="small" @click="moveStage(stage, 1)">下移</el-button>
-        <el-button size="small" @click="removeStage(stage)">删除空阶段</el-button>
+      <div v-for="(stage, index) in stages" :key="stage.id" class="stage-row">
+        <el-input
+          :model-value="stageNameDrafts[stage.id] ?? stage.name"
+          size="small"
+          maxlength="64"
+          :disabled="reorderingStages || renamingStages.has(stage.id)"
+          @update:model-value="stageNameDrafts[stage.id] = $event"
+          @change="renameStage(stage, $event)"
+        />
+        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === 0" @click="moveStage(index, -1)">上移</el-button>
+        <el-button size="small" :disabled="reorderingStages || addingStage || renamingStages.size > 0 || index === stages.length - 1" @click="moveStage(index, 1)">下移</el-button>
+        <el-button size="small" :disabled="reorderingStages || renamingStages.has(stage.id)" @click="removeStage(stage)">删除空阶段</el-button>
       </div>
     </div>
 
@@ -560,14 +648,14 @@ async function removeProject() {
 
     <div v-else class="board" aria-label="任务看板">
       <section v-for="column in boardColumns" :key="column.value" class="col" :data-status="column.value"
-        @dragover="draggedTask && $event.preventDefault()" @drop="dropTask($event, column.value)">
+        @dragover="draggedTask && canMoveTask(draggedTask, column.value) && $event.preventDefault()" @drop="dropTask($event, column.value)">
         <div class="col-title">
           <span>{{ column.label }}</span><span class="count">{{ column.tasks.length }}</span>
-          <el-button v-if="canMaintain && stages.length" link :aria-label="'在' + column.label + '新建任务'"
+          <el-button v-if="canMaintain && stages.length && column.value !== 'REVIEW'" link :aria-label="'在' + column.label + '新建任务'"
             @click="typeof column.value === 'number' ? openTaskDialog(column.value, 'TODO', true) : openTaskDialog(undefined, column.value)">＋</el-button>
         </div>
         <article v-for="task in column.tasks" :key="task.id" class="task-card"
-          :draggable="canMaintain" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
+          :draggable="canMaintain && (mode === 'stage' || task.status !== 'REVIEW')" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
           <div class="task-top">
             <span>#{{ task.id }}</span>
             <el-tag size="small" :type="task.priority === 'URGENT' ? 'danger' : statusType(task.status)">
@@ -583,12 +671,12 @@ async function removeProject() {
           <div class="task-top">
             <span>{{ PRIORITY_LABELS[task.priority] }}</span>
             <div v-if="canMaintain" class="task-actions">
-              <el-button v-if="task.status !== 'DONE'" link size="small" :disabled="moving.has(task.id)" @click="moveTask(task, 'DONE')">✓ 完成</el-button>
-              <el-dropdown trigger="click" @command="moveTask(task, $event)">
+              <el-button v-if="canMoveTask(task, 'DONE')" link size="small" :disabled="moving.has(task.id)" @click="moveTask(task, 'DONE')">✓ 完成</el-button>
+              <el-dropdown v-if="mode === 'stage' || task.status !== 'REVIEW'" trigger="click" @command="moveTask(task, $event)">
                 <el-button link size="small" :disabled="moving.has(task.id)">移动</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item v-for="target in boardColumns" :key="target.value" :command="target.value"
+                    <el-dropdown-item v-for="target in taskMoveTargets" :key="target.value" :command="target.value"
                       :disabled="target.value === column.value">{{ target.label }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
@@ -624,7 +712,7 @@ async function removeProject() {
       <el-input v-model="stageName" aria-label="阶段名称" placeholder="阶段名称" maxlength="64" @keyup.enter="addStage" />
       <template #footer>
         <el-button @click="stageDialog = false">取消</el-button>
-        <el-button type="primary" :disabled="!stageName.trim()" :loading="addingStage" @click="addStage">添加</el-button>
+        <el-button type="primary" :disabled="!stageName.trim() || reorderingStages" :loading="addingStage" @click="addStage">添加</el-button>
       </template>
     </el-dialog>
 

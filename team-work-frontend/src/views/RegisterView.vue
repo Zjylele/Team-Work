@@ -24,6 +24,10 @@ async function submit() {
     errorMessage.value = '用户名须为 3–32 位字母、数字或下划线'
     return
   }
+  if (!form.displayName.trim()) {
+    errorMessage.value = '请填写显示名'
+    return
+  }
   if (form.password.length < 8) {
     errorMessage.value = '密码至少需要 8 位'
     return
@@ -62,9 +66,9 @@ async function submit() {
               autocomplete="username" placeholder="3–32 位字母、数字或下划线" maxlength="32" required />
           </div>
           <div class="field">
-            <label for="register-display-name">显示名</label>
+            <label for="register-display-name">显示名 <span aria-hidden="true">*</span></label>
             <el-input id="register-display-name" v-model="form.displayName"
-              autocomplete="nickname" placeholder="输入团队成员看到的名字" />
+              autocomplete="nickname" placeholder="输入团队成员看到的名字" maxlength="32" required />
           </div>
           <div class="field">
             <label for="register-password">密码 <span aria-hidden="true">*</span></label>

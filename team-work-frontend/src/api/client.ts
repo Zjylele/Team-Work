@@ -72,6 +72,8 @@ export const projectApi = {
   stages: (projectId: number) => get<Stage[]>(`/api/projects/${projectId}/stages`),
   addStage: (projectId: number, name: string) =>
     post<Stage>(`/api/projects/${projectId}/stages`, { name }),
+  reorderStages: (projectId: number, stageIds: number[]) =>
+    put<Stage[]>(`/api/projects/${projectId}/stages/order`, { stageIds }),
   updateStage: (stageId: number, body: { name?: string; sortOrder?: number }) =>
     patch<Stage>(`/api/stages/${stageId}`, body),
   deleteStage: (stageId: number) => del<{ message: string }>(`/api/stages/${stageId}`),
