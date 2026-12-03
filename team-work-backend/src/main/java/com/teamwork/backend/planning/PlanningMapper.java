@@ -1,8 +1,10 @@
 package com.teamwork.backend.planning;
 
+import lombok.Data;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
@@ -12,6 +14,13 @@ import java.util.List;
 @Mapper
 public interface PlanningMapper {
     record Plan(Long id, String kind, String name, String description, LocalDate startDate, LocalDate endDate) {}
+
+    @Data
+    class NewPlan {
+        private Long id;
+        private final long projectId;
+        private final PlanningController.Form form;
+    }
 
     @Select("""
         SELECT id, kind, name, description, start_date AS startDate, end_date AS endDate
@@ -26,7 +35,8 @@ public interface PlanningMapper {
         INSERT INTO project_plan(project_id, kind, name, description, start_date, end_date)
         VALUES(#{projectId}, #{form.kind}, #{form.name}, #{form.description}, #{form.startDate}, #{form.endDate})
         """)
-    void create(long projectId, PlanningController.Form form);
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    void create(NewPlan plan);
 
     @Update("""
         UPDATE project_plan SET name = #{form.name}, description = #{form.description},

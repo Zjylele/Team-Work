@@ -6,6 +6,7 @@ import { Calendar, Collection, Flag, Grid, Plus, Tickets } from '@element-plus/i
 import { taskApi } from '../api/client'
 import { del, get, post, put } from '../api/http'
 import { useSessionStore } from '../stores/session'
+import { taskReference } from '../utils/taskReference'
 import '../styles/project-workspace.css'
 
 type Kind = 'CYCLE' | 'MODULE' | 'MILESTONE'
@@ -118,7 +119,7 @@ async function save() {
     if (editingId.value) {
       await put(`${path}/${editingId.value}`, { form: payload, taskIds: selected.value })
     } else {
-      await post(path, payload)
+      await post(path, { ...payload, taskIds: selected.value })
     }
     if (path !== endpoint.value) return
     dialog.value = false
@@ -188,7 +189,10 @@ watch(projectId, () => {
           </el-empty>
           <article v-for="entry in error ? [] : shown" :key="entry.plan.id" class="plan-entry">
             <header class="plan-row">
-              <h2>{{ entry.plan.name }}</h2>
+              <div>
+                <h2>{{ entry.plan.name }}</h2>
+                <small class="pw-muted">计划 #{{ entry.plan.id }}</small>
+              </div>
               <div v-if="session.isCreator" class="plan-actions">
                 <el-button size="small" @click="open(entry)">编辑与分配任务</el-button>
                 <el-button size="small" type="danger" plain @click="remove(entry)">删除</el-button>
@@ -209,7 +213,7 @@ watch(projectId, () => {
               <ul>
                 <li v-for="{ id, task } in linkedTasks(entry)" :key="id" class="plan-row">
                   <template v-if="task">
-                    <RouterLink :to="{ name: 'task', params: { taskId: id } }">{{ task.title }}</RouterLink>
+                    <RouterLink :to="{ name: 'task', params: { taskId: id } }">{{ taskReference(id, task.title) }}</RouterLink>
                     <el-tag size="small" :type="taskStatuses[task.status].type">
                       {{ taskStatuses[task.status].label }}
                     </el-tag>
@@ -252,6 +256,7 @@ watch(projectId, () => {
       </div>
     </div>
     <el-dialog v-model="dialog" :title="(editingId ? '编辑' : '新建') + (tabs.find(tab => tab.key === form.kind)?.label || '计划')" width="min(92vw, 580px)">
+      <p v-if="!editingId" class="pw-muted">保存后自动生成计划编号。</p>
       <el-form label-position="top" @submit.prevent="save">
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="80" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="form.description" type="textarea" maxlength="1000" /></el-form-item>
@@ -261,9 +266,9 @@ watch(projectId, () => {
         <el-form-item :label="form.kind === 'MILESTONE' ? '目标日期' : '结束日期'" :required="form.kind !== 'MODULE'">
           <el-date-picker v-model="form.endDate" value-format="YYYY-MM-DD" type="date" />
         </el-form-item>
-        <el-form-item v-if="editingId" label="关联任务">
-          <el-select v-model="selected" multiple filterable placeholder="选择当前项目的任务">
-            <el-option v-for="task in tasks" :key="task.id" :label="task.title" :value="task.id" />
+        <el-form-item label="关联任务">
+          <el-select v-model="selected" aria-label="关联任务" multiple filterable placement="top-start" placeholder="按任务编号或标题查找">
+            <el-option v-for="task in tasks" :key="task.id" :label="taskReference(task.id, task.title)" :value="task.id" />
           </el-select>
         </el-form-item>
         <el-button type="primary" native-type="submit" :loading="saving" :disabled="!form.name.trim()">保存</el-button>

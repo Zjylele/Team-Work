@@ -7,6 +7,7 @@ import { getCalendarContext } from '../api/calendarContext'
 import { projectApi } from '../api/client'
 import type { Stage, Task } from '../api/types'
 import { useSessionStore } from '../stores/session'
+import { taskReference } from '../utils/taskReference'
 
 type Dependency = { predecessorTaskId: number; successorTaskId: number }
 type Milestone = { id: number; name: string; endDate: string | null }
@@ -135,8 +136,8 @@ async function change(edge?: Dependency) {
             <p v-if="!rows.length" class="empty">暂无任务</p>
             <div v-else class="chart-body">
               <div class="task-column">
-                <div v-for="({ stage, task }, index) in rows" :key="task.id" class="task-row">
-                  <span class="index" :data-status="task.status">{{ String(index + 1).padStart(2, '0') }}</span>
+                <div v-for="{ stage, task } in rows" :key="task.id" class="task-row">
+                  <span class="index" :data-status="task.status">{{ taskReference(task.id) }}</span>
                   <div class="task-info">
                     <RouterLink :to="{ name: 'task', params: { taskId: task.id } }">{{ task.title }}</RouterLink>
                     <small>{{ stage.name }}</small>
@@ -173,8 +174,8 @@ async function change(edge?: Dependency) {
           <header><h2><span aria-hidden="true">⚑</span> 关键里程碑</h2><small>{{ data.milestones.length }} 个节点</small></header>
           <p v-if="!data.milestones.length" class="empty">暂无里程碑</p>
           <ul v-else>
-            <li v-for="(item, index) in data.milestones" :key="item.id" class="milestone">
-              <span class="milestone-index">M{{ index + 1 }}</span>
+            <li v-for="item in data.milestones" :key="item.id" class="milestone">
+              <span class="milestone-index">#{{ item.id }}</span>
               <strong>{{ item.name }}</strong><time v-if="item.endDate" :datetime="item.endDate">{{ item.endDate }}</time>
             </li>
           </ul>
@@ -185,12 +186,12 @@ async function change(edge?: Dependency) {
           <form v-if="writable" ref="dependencyForm" class="dependency-form" @submit.prevent="change()">
             <label>前置任务
               <el-select v-model="before" aria-label="前置任务" filterable>
-                <el-option v-for="task in data.tasks" :key="task.id" :value="task.id" :label="task.title" />
+                <el-option v-for="task in data.tasks" :key="task.id" :value="task.id" :label="taskReference(task.id, task.title)" />
               </el-select>
             </label>
             <label>后续任务
               <el-select v-model="after" aria-label="后续任务" filterable>
-                <el-option v-for="task in data.tasks" :key="task.id" :value="task.id" :label="task.title" :disabled="task.id === before" />
+                <el-option v-for="task in data.tasks" :key="task.id" :value="task.id" :label="taskReference(task.id, task.title)" :disabled="task.id === before" />
               </el-select>
             </label>
             <el-button native-type="submit" :loading="busy" :disabled="!before || !after || before === after">确认添加依赖</el-button>
@@ -198,7 +199,7 @@ async function change(edge?: Dependency) {
           <p v-if="!data.dependencies.length" class="empty">暂无依赖</p>
           <ul v-else>
             <li v-for="edge in data.dependencies" :key="edge.predecessorTaskId + ':' + edge.successorTaskId" class="dependency">
-              <span>{{ titles.get(edge.predecessorTaskId) }} <b>→</b> {{ titles.get(edge.successorTaskId) }}</span>
+              <span>{{ taskReference(edge.predecessorTaskId, titles.get(edge.predecessorTaskId)) }} <b>→</b> {{ taskReference(edge.successorTaskId, titles.get(edge.successorTaskId)) }}</span>
               <el-button v-if="writable" link type="danger" :disabled="busy" @click="change(edge)">移除</el-button>
             </li>
           </ul>
@@ -229,9 +230,9 @@ async function change(edge?: Dependency) {
 .chart-head > span { padding-left: 16px; }
 .axis, .gridlines { display: flex; }
 .axis span { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task-row { display: grid; grid-template-columns: 25px minmax(0, 1fr) 96px; align-items: center; gap: 9px; height: 76px; padding-inline: 16px 8px; }
+.task-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 96px; align-items: center; gap: 9px; height: 76px; padding-inline: 16px 8px; }
 .task-row:nth-child(even), .track:nth-of-type(even) { background: var(--el-fill-color-extra-light); }
-.index, .milestone-index { display: grid; place-items: center; border-radius: 7px; background: var(--status-bg, #e7e8fc); color: var(--status-fg, #34369e); font-size: 12px; font-weight: 650; min-height: 25px; }
+.index, .milestone-index { display: grid; place-items: center; min-height: 25px; padding-inline: 5px; border-radius: 7px; background: var(--status-bg, #e7e8fc); color: var(--status-fg, #34369e); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .task-info, .owner { min-width: 0; }
 .task-info a, .task-info small, .owner { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-info a { font-weight: 700; color: inherit; text-decoration: none; }
@@ -263,7 +264,7 @@ async function change(edge?: Dependency) {
 .panel ul { margin: 0; padding: 0; list-style: none; }
 .milestone, .dependency { display: flex; align-items: center; gap: 12px; padding: 12px; overflow-wrap: anywhere; }
 .milestone { margin-bottom: 8px; border-radius: 9px; background: var(--el-fill-color-light); }
-.milestone-index { flex: 0 0 32px; height: 32px; border-radius: 50%; }
+.milestone-index { flex: 0 0 auto; min-width: 32px; height: 32px; }
 .milestone time, .dependency button { margin-left: auto; white-space: nowrap; }
 .panel-link { align-self: flex-end; margin-top: auto; padding-top: 14px; font-size: 13px; }
 .dependency-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; background: var(--el-fill-color-light); padding: 13px; border-radius: 9px; margin-bottom: 8px; }
