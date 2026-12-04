@@ -9,6 +9,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Statement;
@@ -238,21 +239,29 @@ public class ProjectConfigurationService {
             var tree = json.readTree(input);
             if (tree == null || !tree.isObject()) throw bad("无效的视图配置");
             tree.properties().forEach(entry -> {
-                if (!entry.getValue().isTextual()) throw bad("无效的视图筛选值");
-                String value = entry.getValue().asText();
+                JsonNode value = entry.getValue();
                 boolean allowed = switch (entry.getKey()) {
-                    case "mode" -> Set.of("list", "board", "stage").contains(value);
-                    case "search" -> value.length() <= 128;
-                    case "status" -> Set.of("", "TODO", "DOING", "REVIEW", "DONE").contains(value);
-                    case "priority" -> Set.of("", "NONE", "LOW", "MEDIUM", "HIGH", "URGENT").contains(value);
+                    case "mode" -> value.isTextual() && Set.of("list", "board", "stage").contains(value.asText());
+                    case "search" -> value.isTextual() && value.asText().length() <= 128;
+                    case "status" -> value.isTextual() && Set.of("", "TODO", "DOING", "REVIEW", "DONE").contains(value.asText());
+                    case "priority" -> value.isTextual() && Set.of("", "NONE", "LOW", "MEDIUM", "HIGH", "URGENT").contains(value.asText());
+                    case "assigneeId", "stageId" -> value.isIntegralNumber() && value.canConvertToLong() && value.asLong() > 0;
+                    case "dueRange" -> validDueRange(value);
+                    case "overdueOnly" -> value.isBoolean();
                     default -> false;
                 };
-                if (!allowed) throw bad("无效的视图筛选配置");
+                if (!allowed) throw bad(value.isTextual() ? "无效的视图筛选配置" : "无效的视图筛选值");
             });
             return json.writeValueAsString(tree);
         } catch (tools.jackson.core.JacksonException ex) {
             throw bad("无效的视图配置");
         }
+    }
+
+    private static boolean validDueRange(JsonNode value) {
+        return value.isArray() && value.size() == 2
+                && value.get(0).isTextual() && value.get(1).isTextual()
+                && date(value.get(0).asText()).compareTo(date(value.get(1).asText())) <= 0;
     }
 
     private static ApiException bad(String message) { return new ApiException(400, message); }
