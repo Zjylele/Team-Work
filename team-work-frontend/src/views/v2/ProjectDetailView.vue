@@ -25,7 +25,7 @@ const project = ref<{visibility?: 'SHARED'|'PRIVATE'; role?: string}>({})
 const canMaintain = computed(() => Boolean(project.value.role && project.value.role !== 'VIEWER' && session.isCreator))
 const sharedViews = ref<{id:number;name:string;scope:'PERSONAL'|'SHARED';configJson:string}[]>([])
 const projectFields = ref<ProjectField[]>([])
-const selectedServerView = ref<number | undefined>()
+const appliedView = ref<{ id: number; configJson: string }>()
 const fieldTypes = { TEXT: { label: '文本', icon: Tickets }, SINGLE_SELECT: { label: '单选', icon: Operation }, DATE: { label: '日期', icon: Calendar } }
 const memberRoles = {
   OWNER: { label: '所有者', description: '管理项目设置、成员与权限。' },
@@ -130,6 +130,22 @@ const showAdvancedFilters = ref(false)
 const hasAdvancedFilters = computed(() => Boolean(
   filters.status || filters.priority || assigneeFilter.value || stageFilter.value || dueRange.value || overdueOnly.value,
 ))
+const currentViewConfigJson = computed(() => JSON.stringify({
+  search: filters.search,
+  status: filters.status || '',
+  priority: filters.priority || '',
+  mode: mode.value,
+  assigneeId: assigneeFilter.value || undefined,
+  stageId: stageFilter.value || undefined,
+  dueRange: dueRange.value ?? undefined,
+  overdueOnly: overdueOnly.value,
+}))
+const selectedServerView = computed(() =>
+  appliedView.value?.configJson === currentViewConfigJson.value ? appliedView.value?.id : undefined,
+)
+const currentViewSelection = computed(() =>
+  selectedServerView.value ?? (filters.search || hasAdvancedFilters.value ? undefined : 'all'),
+)
 const assignableMembers = computed(() => session.members.filter(person => {
   const role = projectMembers.value.find(member => member.accountId === person.id)?.role
   return role !== 'VIEWER' && (project.value.visibility !== 'PRIVATE' || role || person.id === session.account?.id)
@@ -240,9 +256,9 @@ async function load(resetView = false) {
     projectMembers.value = members
     if (resetView) {
       defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
-      selectedServerView.value = views.find(view => view.id === defaultView.value)?.id
+      appliedView.value = undefined
       mode.value = 'stage'
-      if (selectedServerView.value) applyServerView(selectedServerView.value)
+      if (defaultView.value !== undefined) selectView(defaultView.value)
     }
     stages.value = nextStages
     tasks.value = nextTasks
@@ -274,13 +290,14 @@ async function createSavedView() {
       inputValue: 'PERSONAL',
       inputValidator: value => ['PERSONAL', 'SHARED'].includes(value.toUpperCase()) || '请输入 PERSONAL 或 SHARED',
     })
+    const configJson = currentViewConfigJson.value
     const view = await projectApi.saveView(projectId.value, {
       name: name.trim(),
       scope: scope.toUpperCase() as 'PERSONAL' | 'SHARED',
-      configJson: JSON.stringify({ ...filters, mode: mode.value, overdueOnly: overdueOnly.value }),
+      configJson,
     })
     sharedViews.value.push(view)
-    selectedServerView.value = view.id
+    appliedView.value = { id: view.id, configJson }
     ElMessage.success('视图已保存')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -289,7 +306,14 @@ async function createSavedView() {
   }
 }
 
-function applyServerView(id: number) {
+function selectView(id: number | 'all') {
+  if (id === 'all') {
+    appliedView.value = undefined
+    Object.assign(filters, { search: '', status: '', priority: '' })
+    resetDetailFilters()
+    overdueOnly.value = false
+    return
+  }
   const view = sharedViews.value.find(item => item.id === id)
   if (!view) return
   try {
@@ -299,13 +323,35 @@ function applyServerView(id: number) {
       status: config.status || '',
       priority: config.priority || '',
     })
+    assigneeFilter.value = config.assigneeId ?? undefined
+    stageFilter.value = config.stageId ?? undefined
+    dueRange.value = config.dueRange ?? undefined
     overdueOnly.value = config.overdueOnly === true
     if (['list', 'board', 'stage'].includes(config.mode)) mode.value = config.mode
+    appliedView.value = { id, configJson: currentViewConfigJson.value }
   } catch {
     ElMessage.error('视图配置无效')
   }
 }
-async function deleteServerView() { const view=sharedViews.value.find(v=>v.id===selectedServerView.value); if(!view) return; try { await ElMessageBox.confirm(`删除视图“${view.name}”？`,'删除视图'); await projectApi.removeView(projectId.value,view.id); sharedViews.value=sharedViews.value.filter(v=>v.id!==view.id); selectedServerView.value=undefined; if (defaultView.value === view.id) { localStorage.removeItem(defaultViewKey.value); defaultView.value = undefined }; ElMessage.success('视图已删除') } catch(e) { if(e!=='cancel'&&e!=='close') ElMessage.error(e instanceof ApiError?e.message:'删除视图失败') } }
+async function deleteServerView() {
+  const view = sharedViews.value.find(item => item.id === selectedServerView.value)
+  if (!view) return
+  try {
+    await ElMessageBox.confirm(`删除视图“${view.name}”？`, '删除视图')
+    await projectApi.removeView(projectId.value, view.id)
+    sharedViews.value = sharedViews.value.filter(item => item.id !== view.id)
+    if (appliedView.value?.id === view.id) appliedView.value = undefined
+    if (defaultView.value === view.id) {
+      localStorage.removeItem(defaultViewKey.value)
+      defaultView.value = undefined
+    }
+    ElMessage.success('视图已删除')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error instanceof ApiError ? error.message : '删除视图失败')
+    }
+  }
+}
 function submitFieldDraft() {
   if (fieldSaving.value) return
   Object.assign(fieldForm, { name: newFieldName.value, type: newFieldType.value, options: '' })
@@ -667,7 +713,8 @@ async function removeProject() {
       </el-select>
       <el-date-picker v-model="dueRange" type="daterange" value-format="YYYY-MM-DD"
         start-placeholder="截止日期从" end-placeholder="截止日期到" />
-      <el-select v-model="selectedServerView" aria-label="保存的视图" placeholder="保存的视图" @change="applyServerView">
+      <el-select :model-value="currentViewSelection" aria-label="保存的视图" placeholder="未保存的筛选" @change="selectView">
+        <el-option label="全部任务" value="all" />
         <el-option v-for="view in sharedViews" :key="view.id" :label="`${view.name} · ${view.scope === 'SHARED' ? '共享' : '个人'}`" :value="view.id" />
       </el-select>
       <el-button @click="createSavedView">保存当前视图</el-button>

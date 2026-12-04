@@ -8,7 +8,12 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.contains;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -112,6 +117,41 @@ class TeamWorkFlowTest {
                         .content("{\"values\":{\"" + field + "\":\"未知\"}}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(get(valuesUrl).session(owner)).andExpect(jsonPath("$['" + field + "']").value("预览"));
+    }
+
+    @Test
+    void savesAndReadsProjectViewsWithAdvancedFilters() throws Exception {
+        MockHttpSession owner = register("viewowner", "password1", "视图所有者");
+        mockMvc.perform(post("/api/team").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"视图测试团队\"}"))
+                .andExpect(status().isOk());
+        String ownerId = read(mockMvc.perform(get("/api/auth/me").session(owner)).andReturn(), "$.id");
+        String project = "/api/projects/" + createTemplateProject(owner, "视图筛选");
+        String stage = read(mockMvc.perform(get(project + "/stages").session(owner)).andReturn(), "$[0].id");
+        String views = project + "/views";
+        var json = new ObjectMapper();
+        String config = """
+                {"mode":"list","assigneeId":%s,"stageId":%s,"dueRange":["2026-12-07","2026-12-11"],"overdueOnly":false}
+                """.formatted(ownerId, stage).strip();
+        MvcResult saved = mockMvc.perform(post(views).session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "验收列表", "scope", "PERSONAL", "configJson", config))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.configJson").value(config)).andReturn();
+        String viewId = read(saved, "$.id");
+        MvcResult listed = mockMvc.perform(get(views).session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[1].id").value(Long.parseLong(viewId))).andReturn();
+        assertEquals(json.readTree(config), json.readTree(read(listed, "$[1].configJson")));
+
+        String overdueConfig = "{\"mode\":\"list\",\"overdueOnly\":true}";
+        mockMvc.perform(patch(views + "/" + viewId).session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("configJson", overdueConfig))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.configJson").value(overdueConfig));
+        for (String invalid : List.of("{\"overdueOnly\":\"false\"}", "{\"assigneeId\":0}",
+                "{\"stageId\":2.5}", "{\"dueRange\":[\"2026-12-11\",\"2026-12-07\"]}",
+                "{\"dueRange\":[\"2026-02-30\",\"2026-12-11\"]}", "{\"unknown\":true}")) {
+            mockMvc.perform(patch(views + "/" + viewId).session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("configJson", invalid))))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     private String createTemplateProject(MockHttpSession owner, String name) throws Exception {
