@@ -64,6 +64,11 @@ function setDefaultView() {
   ElMessage.success('已设为此浏览器的默认视图')
 }
 
+function clearDefaultView() {
+  localStorage.removeItem(defaultViewKey.value)
+  defaultView.value = undefined
+}
+
 function canMoveTask(task: Task, target: number | TaskStatus) {
   return typeof target === 'number'
     ? task.stageId !== target
@@ -223,6 +228,10 @@ async function load(resetView = false) {
   if (resetView) {
     project.value = {}
     projectName.value = ''
+    sharedViews.value = []
+    appliedView.value = undefined
+    defaultView.value = undefined
+    mode.value = 'stage'
     stages.value = []
     stageNameDrafts.value = {}
     draggedStageId.value = undefined
@@ -254,13 +263,13 @@ async function load(resetView = false) {
     sharedViews.value = views
     projectFields.value = fields
     projectMembers.value = members
+    stages.value = nextStages
     if (resetView) {
       defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
-      appliedView.value = undefined
-      mode.value = 'stage'
       if (defaultView.value !== undefined) selectView(defaultView.value)
+    } else {
+      ignoreMissingStageFilter()
     }
-    stages.value = nextStages
     tasks.value = nextTasks
     rememberFromTasks()
   } catch (error) {
@@ -306,6 +315,18 @@ async function createSavedView() {
   }
 }
 
+function ignoreMissingStageFilter() {
+  const stageId = stageFilter.value
+  if (!stageId || stages.value.some(stage => stage.id === stageId)) return
+
+  const viewId = selectedServerView.value
+  stageFilter.value = undefined
+  if (viewId !== undefined) {
+    appliedView.value = { id: viewId, configJson: currentViewConfigJson.value }
+  }
+  ElMessage.warning(viewId === undefined ? '已清除已删除的阶段筛选' : '已忽略保存视图中已删除的阶段筛选')
+}
+
 function selectView(id: number | 'all') {
   if (id === 'all') {
     appliedView.value = undefined
@@ -329,6 +350,7 @@ function selectView(id: number | 'all') {
     overdueOnly.value = config.overdueOnly === true
     if (['list', 'board', 'stage'].includes(config.mode)) mode.value = config.mode
     appliedView.value = { id, configJson: currentViewConfigJson.value }
+    ignoreMissingStageFilter()
   } catch {
     ElMessage.error('视图配置无效')
   }
@@ -341,10 +363,7 @@ async function deleteServerView() {
     await projectApi.removeView(projectId.value, view.id)
     sharedViews.value = sharedViews.value.filter(item => item.id !== view.id)
     if (appliedView.value?.id === view.id) appliedView.value = undefined
-    if (defaultView.value === view.id) {
-      localStorage.removeItem(defaultViewKey.value)
-      defaultView.value = undefined
-    }
+    if (defaultView.value === view.id) clearDefaultView()
     ElMessage.success('视图已删除')
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -534,7 +553,10 @@ async function removeStage(stage: Stage) {
   const id = projectId.value
   try {
     await projectApi.deleteStage(stage.id)
-    if (id === projectId.value) await load()
+    if (id !== projectId.value) return
+    stages.value = stages.value.filter(item => item.id !== stage.id)
+    ignoreMissingStageFilter()
+    await load()
   } catch (error) {
     if (id === projectId.value) ElMessage.error(error instanceof ApiError ? error.message : '无法删除阶段')
   }
@@ -718,7 +740,9 @@ async function removeProject() {
         <el-option v-for="view in sharedViews" :key="view.id" :label="`${view.name} · ${view.scope === 'SHARED' ? '共享' : '个人'}`" :value="view.id" />
       </el-select>
       <el-button @click="createSavedView">保存当前视图</el-button>
-      <el-button :disabled="!selectedServerView || selectedServerView === defaultView" @click="setDefaultView">设为默认</el-button>
+      <el-button v-if="defaultView !== undefined && (currentViewSelection === 'all' || selectedServerView === defaultView)"
+        @click="clearDefaultView">取消默认</el-button>
+      <el-button v-else :disabled="!selectedServerView" @click="setDefaultView">设为默认</el-button>
       <el-button :disabled="!selectedServerView" @click="deleteServerView">移除所选视图</el-button>
       <el-button v-if="overdueOnly" @click="overdueOnly = false">清除逾期筛选</el-button>
     </div>
