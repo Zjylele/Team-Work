@@ -66,6 +66,12 @@ const saving = ref(false)
 const editingId = ref<number>()
 const form = ref<Form>(blank())
 const selected = ref<number[]>([])
+const checkedDates = ref(false)
+const requiresStartDate = computed(() => form.value.kind === 'CYCLE')
+const requiresEndDate = computed(() => form.value.kind !== 'MODULE')
+const missingStartDate = computed(() => requiresStartDate.value && !form.value.startDate)
+const missingEndDate = computed(() => requiresEndDate.value && !form.value.endDate)
+const endDateLabel = computed(() => form.value.kind === 'MILESTONE' ? '目标日期' : '结束日期')
 
 function planDates(plan: Form) {
   if (plan.kind === 'MILESTONE') return plan.endDate || '未设目标日期'
@@ -102,11 +108,14 @@ function open(entry?: Entry) {
   editingId.value = entry?.plan.id
   form.value = entry ? { ...entry.plan } : { ...blank(), kind: kind.value }
   selected.value = entry ? [...entry.taskIds] : []
+  checkedDates.value = false
   dialog.value = true
 }
 
 async function save() {
   if (saving.value || !form.value.name.trim()) return
+  checkedDates.value = true
+  if (missingStartDate.value || missingEndDate.value) return
   const path = endpoint.value
   saving.value = true
   const payload = {
@@ -260,10 +269,12 @@ watch(projectId, () => {
       <el-form label-position="top" @submit.prevent="save">
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="80" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="form.description" type="textarea" maxlength="1000" /></el-form-item>
-        <el-form-item v-if="form.kind !== 'MILESTONE'" label="开始日期" :required="form.kind === 'CYCLE'">
+        <el-form-item v-if="form.kind !== 'MILESTONE'" label="开始日期" :required="requiresStartDate"
+          :error="checkedDates && missingStartDate ? '请选择开始日期' : ''">
           <el-date-picker v-model="form.startDate" value-format="YYYY-MM-DD" type="date" />
         </el-form-item>
-        <el-form-item :label="form.kind === 'MILESTONE' ? '目标日期' : '结束日期'" :required="form.kind !== 'MODULE'">
+        <el-form-item :label="endDateLabel" :required="requiresEndDate"
+          :error="checkedDates && missingEndDate ? '请选择' + endDateLabel : ''">
           <el-date-picker v-model="form.endDate" value-format="YYYY-MM-DD" type="date" />
         </el-form-item>
         <el-form-item label="关联任务">
