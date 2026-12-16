@@ -36,7 +36,7 @@ class AgentRunStore {
 
     Run find(Scope scope, UUID id) {
         return db.query("""
-                SELECT * FROM agent_run WHERE team_id=? AND actor_id=? AND request_id=?
+                SELECT * FROM agent_run WHERE team_id=? AND actor_id=? AND request_id=? AND revoked_at IS NULL
                 """, (rs, row) -> new Run(rs.getLong("page_project_id"), rs.getString("request_hash"),
                 rs.getObject("reference_date", LocalDate.class), rs.getString("attempt"), rs.getString("status"),
                 rs.getString("pending_json"), rs.getString("result_json"), rs.getTimestamp("updated_at").toInstant()),
@@ -56,7 +56,7 @@ class AgentRunStore {
     void update(Scope scope, UUID id, String attempt, String status, String pending, String result) {
         db.update("""
                 UPDATE agent_run SET attempt=?, status=?, pending_json=?, result_json=?, updated_at=CURRENT_TIMESTAMP(6)
-                WHERE team_id=? AND actor_id=? AND request_id=? AND page_project_id=?
+                WHERE team_id=? AND actor_id=? AND request_id=? AND page_project_id=? AND revoked_at IS NULL
                 """, attempt, status, pending, result, scope.team(), scope.actor(), id.toString(), scope.page());
     }
 

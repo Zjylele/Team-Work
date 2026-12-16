@@ -39,7 +39,7 @@ const selected = computed(() => members.value.find(member => member.id === selec
         <h3><el-icon><User /></el-icon> 成员资料</h3>
         <dl>
           <div><dt>显示名</dt><dd>{{ selected.displayName }}</dd></div>
-          <div v-if="selected.role"><dt>团队角色</dt><dd>{{ selected.role === 'CREATOR' ? '创建者' : '成员' }}</dd></div>
+          <div v-if="selected.role"><dt>团队角色</dt><dd>{{ selected.role === 'CREATOR' ? '队长' : '成员' }}</dd></div>
         </dl>
       </section>
     </div>

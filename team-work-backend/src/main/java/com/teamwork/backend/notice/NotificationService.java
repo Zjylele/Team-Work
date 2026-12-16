@@ -6,6 +6,7 @@ import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.task.TaskItem;
 import com.teamwork.backend.task.TaskMapper;
 import com.teamwork.backend.team.TeamMember;
+import com.teamwork.backend.team.TeamMemberMapper;
 import com.teamwork.backend.project.ProjectService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,18 +21,32 @@ public class NotificationService {
     private final TaskMapper tasks;
     private final ProjectService projects;
     private final WebhookChannel webhook;
+    private final TeamMemberMapper members;
 
-    public NotificationService(NotificationMapper notifications, TaskMapper tasks, ProjectService projects, WebhookChannel webhook) {
+    public NotificationService(NotificationMapper notifications, TaskMapper tasks, ProjectService projects,
+                               WebhookChannel webhook, TeamMemberMapper members) {
         this.notifications = notifications;
         this.tasks = tasks;
         this.projects = projects;
         this.webhook = webhook;
+        this.members = members;
     }
 
     @Transactional
     public void notify(Long recipientId, Long actorId, Long taskId, String type) {
         if (recipientId == null || recipientId.equals(actorId)) {
             return;
+        }
+        TaskItem target = tasks.selectById(taskId);
+        if (target == null) return;
+        TeamMember recipient = members.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getAccountId, recipientId));
+        if (recipient == null) return;
+        try {
+            projects.requireAccessible(target.getProjectId(), recipient);
+        } catch (ApiException ex) {
+            if (ex.getStatus() == 404) return;
+            throw ex;
         }
         Notification notification = new Notification();
         notification.setRecipientId(recipientId);
@@ -40,7 +55,7 @@ public class NotificationService {
         notification.setReadFlag(0);
         notification.setCreatedAt(LocalDateTime.now());
         notifications.insert(notification);
-        webhook.afterNotification(recipientId);
+        webhook.afterNotification(recipientId, recipient.getId());
     }
 
     public List<NotificationView> list(Long recipientId) {

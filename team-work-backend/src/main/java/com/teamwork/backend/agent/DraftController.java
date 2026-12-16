@@ -56,7 +56,7 @@ class DraftController {
 
     private TeamMember writer() {
         if(!enabled || !settings.enabled()) throw new ApiException(403,"文档立项已暂停，仍可查看回执");
-        return account.requireCreator();
+        return settings.actor(true);
     }
     @GetMapping("/policy") Policy policy() {
         var rules=settings.currentPolicy();
@@ -84,39 +84,57 @@ class DraftController {
                                          @RequestParam(required=false) String text,
                                          @RequestParam(defaultValue="false") boolean synthetic) {
         var actor=writer();
-        Policy policy=policy();
-        if(!policy.approved()&&!synthetic) throw new ApiException(400,"团队未确认数据策略，仅可使用合成材料");
-        String material=generator.source(file,text);
-        UUID id=UUID.randomUUID();
-        store.create(actor,id,material,synthetic,policy.external(),EMPTY,PENDING,policy.draftDays());
-        generate(actor,id,1,material);
-        return read(id);
+        return AgentMembershipScope.capture(actor).call(() -> {
+            requireMaterialPolicy(synthetic, policy());
+            String material=generator.source(file,text);
+            UUID id=UUID.randomUUID();
+            tx.executeWithoutResult(s->{
+                var locked=settings.lockActor(actor,true);
+                writer();
+                Policy active=policy();
+                requireMaterialPolicy(synthetic,active);
+                store.create(locked,id,material,synthetic,active.external(),EMPTY,PENDING,active.draftDays());
+            });
+            generate(actor,id,1,material);
+            return read(id);
+        });
+    }
+
+    private static void requireMaterialPolicy(boolean synthetic, Policy active) {
+        if(!active.approved()&&!synthetic)
+            throw new ApiException(400,"团队未确认数据策略，仅可使用合成材料");
+    }
+
+    private static void requireGenerationPolicy(DraftStore.Row row, Policy active) {
+        if(!active.enabled() || active.external()!=row.external() || (!active.approved()&&!row.synthetic()))
+            throw new ApiException(409,"数据策略已变化");
     }
 
     private void generate(TeamMember actor,UUID id,int version,String material) {
+        var origin=AgentMembershipScope.capture(actor);
         try {
-            worker.execute(()->{
+            worker.execute(()->origin.call(()->{
                 try {
-                    var row=store.find(account.requireCreator(),id,false);
-                    if(row.view().version()!=version||!"GENERATING".equals(row.view().status())) return;
-                    var active=policy();
-                    if(!active.enabled() || active.external()!=row.external() || (!active.approved()&&!row.synthetic()))
-                        throw new ApiException(409,"数据策略已变化");
+                    var row=store.find(writer(),id,false);
+                    if(row.view().version()!=version||!"GENERATING".equals(row.view().status())) return null;
+                    requireGenerationPolicy(row,policy());
+                    // The model resolves only this membership's team, even if the login session outlives it.
                     var generated=generator.generate(material,row.external());
-                    writer();
-                    var current=account.requireCreator();
-                    if(!Objects.equals(current.getTeamId(),actor.getTeamId())||
-                            !Objects.equals(current.getAccountId(),actor.getAccountId())) return;
-                    var options=publisher.options();
-                    var tasks=generated.tasks().stream().map(t->match(t,options)).toList();
-                    var data=new DraftData(generated.name(),generated.visibility(),null,generated.goal(),
-                            generated.deliverables(),generated.acceptance(),generated.skipBrief(),generated.stages(),
-                            tasks,generated.plans(),generated.notes(),generated.removed());
-                    persist(id,version,data);
+                    tx.executeWithoutResult(s->{
+                        settings.lockActor(actor,true);
+                        requireGenerationPolicy(row,policy());
+                        var options=publisher.options();
+                        var tasks=generated.tasks().stream().map(t->match(t,options)).toList();
+                        var data=new DraftData(generated.name(),generated.visibility(),null,generated.goal(),
+                                generated.deliverables(),generated.acceptance(),generated.skipBrief(),generated.stages(),
+                                tasks,generated.plans(),generated.notes(),generated.removed());
+                        persist(id,version,data);
+                    });
                 } catch(RuntimeException e) {
                     store.generation(id,version,"FAILED","生成未完成，请检查材料或模型配置后重试，也可手动编辑");
                 }
-            });
+                return null;
+            }));
         } catch(RejectedExecutionException e) {
             store.generation(id,version,"FAILED","生成队列已满，请稍后重试");
         }
@@ -131,6 +149,7 @@ class DraftController {
     @PostMapping("/{id}/stop") DraftStore.View stop(@PathVariable UUID id,@RequestBody Version request) {
         var actor=account.requireCreator();
         return tx.execute(s->{
+            settings.lockActor(actor,true);
             var row=store.find(actor,id,true);
             row.editable(request.version());
             if(!"GENERATING".equals(row.view().status())) throw new ApiException(409,"生成已结束，请刷新");
@@ -142,6 +161,7 @@ class DraftController {
     @PostMapping("/{id}/retry") DraftStore.View retry(@PathVariable UUID id,@RequestBody Version request) {
         var actor=writer();
         String source=tx.execute(s->{
+            settings.lockActor(actor,true);
             var row=store.find(actor,id,true);
             row.editable(request.version());
             if(!"FAILED".equals(row.view().status())||row.material()==null) throw new ApiException(409,"请重新提供材料");
@@ -158,7 +178,11 @@ class DraftController {
     @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     void abandon(@PathVariable UUID id,@RequestParam int version) {
         var actor=account.requireCreator();
-        tx.executeWithoutResult(s->{ store.find(actor,id,true).editable(version); store.abandon(id); });
+        tx.executeWithoutResult(s->{
+            settings.lockActor(actor,true);
+            store.find(actor,id,true).editable(version);
+            store.abandon(id);
+        });
     }
 
     private static LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }
@@ -192,6 +216,7 @@ class DraftController {
     @PutMapping("/{id}") DraftStore.View save(@PathVariable UUID id,@Valid @RequestBody Edit edit) {
         var actor=writer();
         return tx.execute(s->{
+            settings.lockActor(actor,true);
             store.find(actor,id,true).editable(edit.version());
             persist(id,edit.version(),edit.data());
             return read(id);
@@ -202,16 +227,23 @@ class DraftController {
         var actor=account.requireCreator();
         // Reserve the key independently so even a rolled-back publish cannot reuse it for a different input.
         tx.executeWithoutResult(s->{
+            settings.lockActor(actor,true);
             var row=store.find(actor,id,true);
             row.check(request.version());
             store.bind(actor,request.requestId(),id,request.version());
         });
         try {
             return tx.execute(s->{
+                var locked=settings.lockActor(actor,true);
                 var row=store.find(actor,id,true);
                 row.check(request.version());
                 var view=row.view();
-                if(view.receipt()!=null) return read(id);
+                if(view.receipt()!=null) {
+                    // The locking read sees a concurrent commit even if an earlier membership
+                    // lookup established an older snapshot. Don't reload the receipt unlocked.
+                    projects.requireAccessible(view.receipt().projectId(),locked);
+                    return view;
+                }
                 writer();
                 if(!row.synthetic()&&!settings.draftApproved()) throw new ApiException(403,"当前数据策略不允许提交此草案");
                 if(!"EDITING".equals(view.status())||!view.preview().blockers().isEmpty())

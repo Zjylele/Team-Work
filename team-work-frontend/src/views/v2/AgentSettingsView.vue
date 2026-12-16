@@ -244,7 +244,7 @@ function time(value: string) {
               </span>
               <span>文档立项 · {{ settings.draftExternal && settings.documentAvailable ? '模型拆解，失败时回退本地规则' : '本地规则提取' }}</span>
             </p>
-            <p v-else class="hint">团队创建者启用后，可在项目页使用助手。</p>
+            <p v-else class="hint">队长启用后，可在项目页使用助手。</p>
           </div>
         </div>
         <el-switch v-if="settings.admin && policy" v-model="policy.enabled" :disabled="pending"

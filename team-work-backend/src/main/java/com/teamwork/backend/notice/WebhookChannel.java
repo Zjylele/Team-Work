@@ -2,6 +2,8 @@ package com.teamwork.backend.notice;
 
 import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.common.CurrentAccount;
+import com.teamwork.backend.team.TeamMemberLeft;
+import org.springframework.context.event.EventListener;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -56,7 +58,13 @@ public class WebhookChannel {
     @PutMapping
     @Transactional
     public Channels configure(@RequestBody Preference preference) {
-        long id = account.requireMember().getAccountId();
+        var member = account.requireMember();
+        long id = member.getAccountId();
+        if (jdbc.queryForList("""
+                SELECT id FROM team_member WHERE id=? AND team_id=? AND account_id=? FOR UPDATE
+                """, Long.class, member.getId(), member.getTeamId(), id).isEmpty()) {
+            throw new ApiException(409, "团队成员身份已变化，请刷新");
+        }
         if (preference.webhookEnabled() == null || (preference.webhookEnabled() && endpoint == null))
             throw new ApiException(400, "Webhook 未启用或参数无效");
         if (preference.webhookEnabled())
@@ -72,12 +80,20 @@ public class WebhookChannel {
         return jdbc.queryForObject("SELECT COUNT(*) FROM notification_webhook_preference WHERE account_id=?", Integer.class, id) != 0;
     }
 
-    void afterNotification(long recipientId) {
-        if (endpoint == null) return;
+    void afterNotification(long recipientId, long membershipId) {
+        if (endpoint == null || !enabled(recipientId)) return;
         jdbc.update("""
-                INSERT INTO notification_webhook_delivery (id,account_id)
-                SELECT ?,account_id FROM notification_webhook_preference WHERE account_id=?
-                """, java.util.UUID.randomUUID().toString(), recipientId);
+                INSERT INTO notification_webhook_delivery (id,account_id,membership_id) VALUES (?,?,?)
+                """, java.util.UUID.randomUUID().toString(), recipientId, membershipId);
+    }
+
+    @EventListener
+    public void onTeamMemberLeft(TeamMemberLeft event) {
+        jdbc.update("DELETE FROM notification_webhook_preference WHERE account_id=?", event.accountId());
+        jdbc.update("""
+                UPDATE notification_webhook_delivery SET status='CANCELLED'
+                WHERE membership_id=? AND status='PENDING'
+                """, event.membershipId());
     }
 
     private record Delivery(String id, int attempts) {}
@@ -85,10 +101,17 @@ public class WebhookChannel {
     @Scheduled(fixedDelay = 5000)
     public void drain() {
         if (endpoint == null) return;
+        jdbc.update("""
+                UPDATE notification_webhook_delivery d
+                LEFT JOIN team_member m ON m.id=d.membership_id AND m.account_id=d.account_id
+                SET d.status='CANCELLED'
+                WHERE d.status='PENDING' AND m.id IS NULL
+                """);
         jdbc.update("UPDATE notification_webhook_delivery SET status='FAILED' WHERE status='PENDING' AND attempts>=5 AND next_attempt<=CURRENT_TIMESTAMP");
         for (Delivery delivery : jdbc.query("""
                 SELECT d.id,d.attempts FROM notification_webhook_delivery d
                 JOIN notification_webhook_preference p ON p.account_id=d.account_id
+                JOIN team_member m ON m.id=d.membership_id AND m.account_id=d.account_id
                 WHERE d.status='PENDING' AND d.next_attempt<=CURRENT_TIMESTAMP AND d.attempts<5
                 ORDER BY d.next_attempt,d.id LIMIT 10
                 """, (r,i) -> new Delivery(r.getString(1),r.getInt(2)))) {
@@ -96,6 +119,8 @@ public class WebhookChannel {
                     UPDATE notification_webhook_delivery SET attempts=attempts+1,
                         next_attempt=TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP)
                     WHERE id=? AND attempts=? AND status='PENDING' AND next_attempt<=CURRENT_TIMESTAMP
+                      AND EXISTS (SELECT 1 FROM team_member m
+                                  WHERE m.id=membership_id AND m.account_id=notification_webhook_delivery.account_id)
                     """, 30 << delivery.attempts(), delivery.id(), delivery.attempts());
             if (changed != 0 && send(delivery.id())) {
                 jdbc.update("UPDATE notification_webhook_delivery SET status='DELIVERED' WHERE id=? AND attempts=? AND status='PENDING'",

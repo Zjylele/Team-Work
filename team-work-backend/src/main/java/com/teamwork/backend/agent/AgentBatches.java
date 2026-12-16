@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.ObjectMapper;
@@ -65,7 +66,7 @@ public class AgentBatches {
         var actor=account.requireMember();
         var visible=projects.list(actor).stream().map(ProjectService.ProjectView::id).toList();
         return db.query("""
-                SELECT snapshot FROM agent_batch WHERE team_id=? AND actor_id=? AND expires_at>NOW()
+                SELECT snapshot FROM agent_batch WHERE team_id=? AND actor_id=? AND revoked_at IS NULL AND expires_at>NOW()
                 ORDER BY updated_at DESC
                 """,(rs,i)->json.readValue(rs.getString(1),Batch.class),actor.getTeamId(),actor.getAccountId())
                 .stream().filter(b->{
@@ -76,7 +77,7 @@ public class AgentBatches {
 
     private Batch lock(TeamMember actor,UUID id,Integer version) {
         var batch=db.query("""
-                SELECT snapshot FROM agent_batch WHERE id=? AND team_id=? AND actor_id=? AND expires_at>NOW() FOR UPDATE
+                SELECT snapshot FROM agent_batch WHERE id=? AND team_id=? AND actor_id=? AND revoked_at IS NULL AND expires_at>NOW() FOR UPDATE
                 """,(rs,i)->json.readValue(rs.getString(1),Batch.class),id.toString(),actor.getTeamId(),actor.getAccountId())
                 .stream().findFirst().orElseThrow(()->new ApiException(404,"组合草案不存在或已过期"));
         if(!Objects.equals(version,batch.version())) throw new ApiException(409,"版本已更新，请重新打开草案");
@@ -85,9 +86,9 @@ public class AgentBatches {
         return batch;
     }
 
-    @PostMapping @Transactional
+    @PostMapping @Transactional(isolation = Isolation.READ_COMMITTED)
     public Batch save(@RequestBody Save request) {
-        var actor=account.requireMember();
+        var actor=settings.lockActor(account.requireMember(),false);
         int version=1;
         UUID id=request.id();
         if(id==null) id=UUID.randomUUID();
@@ -106,9 +107,9 @@ public class AgentBatches {
     }
 
     // The immutable (batch ID, version) pair is the confirmation key. Lock before checking the receipt.
-    @PostMapping("/{id}/confirm") @Transactional
+    @PostMapping("/{id}/confirm") @Transactional(isolation = Isolation.READ_COMMITTED)
     public Batch confirm(@PathVariable UUID id,@RequestBody Version version) {
-        var actor=account.requireMember();
+        var actor=settings.lockActor(account.requireMember(),false);
         Batch saved=lock(actor,id,version.version());
         if(saved.projectId()!=null) return saved;
         if(!resolve(actor,id,saved.version(),saved.data(),false).equals(saved))
@@ -120,9 +121,9 @@ public class AgentBatches {
         return result;
     }
 
-    @DeleteMapping("/{id}") @Transactional @ResponseStatus(HttpStatus.NO_CONTENT)
+    @DeleteMapping("/{id}") @Transactional(isolation = Isolation.READ_COMMITTED) @ResponseStatus(HttpStatus.NO_CONTENT)
     public void discard(@PathVariable UUID id,@RequestParam int version) {
-        if(lock(account.requireMember(),id,version).projectId()!=null) throw new ApiException(409,"不能放弃已提交的组合");
+        if(lock(settings.lockActor(account.requireMember(),false),id,version).projectId()!=null) throw new ApiException(409,"不能放弃已提交的组合");
         db.update("DELETE FROM agent_batch WHERE id=?",id.toString());
     }
 

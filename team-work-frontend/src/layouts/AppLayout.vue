@@ -23,7 +23,7 @@ async function logout() {
         <div class="dot" />
         <div>
           <div class="name">{{ session.team?.name || '团队' }}</div>
-          <div class="role">{{ session.isCreator ? '创建者' : '成员' }}</div>
+          <div class="role">{{ session.isCreator ? '队长' : '成员' }}</div>
         </div>
       </div>
       <nav>

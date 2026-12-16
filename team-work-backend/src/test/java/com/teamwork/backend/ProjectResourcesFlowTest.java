@@ -130,10 +130,13 @@ class ProjectResourcesFlowTest {
     @Test
     void retriesFailedWebhookWithSameEventIdAndStopsAfterSuccess() throws Exception {
         MockHttpSession session = register("resourcewebhook");
+        postJson(session, "/api/team", "{\"name\":\"Webhook team\"}").andExpect(status().isOk());
         long accountId = Long.parseLong(id(mvc.perform(get("/api/auth/me").session(session)), "$.id"));
         jdbc.update("INSERT INTO notification_webhook_preference (account_id) VALUES (?)", accountId);
-        jdbc.update("INSERT INTO notification_webhook_delivery (id,account_id) VALUES (?,?)",
-                "8e22b50b-18c1-47ba-be88-843febad320a", accountId);
+        jdbc.update("""
+                INSERT INTO notification_webhook_delivery (id,account_id,membership_id)
+                SELECT ?,account_id,id FROM team_member WHERE account_id=?
+                """, "8e22b50b-18c1-47ba-be88-843febad320a", accountId);
         var seen = new java.util.ArrayList<String>();
         var channel = new WebhookChannel(jdbc, null, "https://example.invalid/hooks", "x".repeat(32)) {
             @Override protected boolean send(String id) {
@@ -150,6 +153,31 @@ class ProjectResourcesFlowTest {
         assertEquals(seen.get(0), seen.get(1));
         assertEquals("DELIVERED", jdbc.queryForObject(
                 "SELECT status FROM notification_webhook_delivery WHERE account_id=?", String.class, accountId));
+    }
+
+    @Test
+    void leavingTeamCancelsPendingWebhookAndNewTeamStartsWithNoOptIn() throws Exception {
+        MockHttpSession lead = register("webhooklead");
+        MockHttpSession member = register("webhookmember");
+        String invite = id(postJson(lead, "/api/team", "{\"name\":\"Old team\"}"), "$.inviteCode");
+        postJson(member, "/api/team/join", "{\"code\":\"" + invite + "\"}").andExpect(status().isOk());
+        long accountId = Long.parseLong(id(mvc.perform(get("/api/auth/me").session(member)), "$.id"));
+        jdbc.update("INSERT INTO notification_webhook_preference(account_id) VALUES(?)", accountId);
+        jdbc.update("""
+                INSERT INTO notification_webhook_delivery(id,account_id,membership_id)
+                SELECT '4d88d4a0-54ab-4e17-aac1-af6b22bbcc87',account_id,id FROM team_member WHERE account_id=?
+                """, accountId);
+
+        mvc.perform(post("/api/team/leave").session(member).with(csrf())).andExpect(status().isNoContent());
+        postJson(member, "/api/team", "{\"name\":\"New team\"}").andExpect(status().isOk());
+        mvc.perform(get("/api/notifications/channels").session(member)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.webhookEnabled").value(false));
+        assertEquals("CANCELLED", jdbc.queryForObject("""
+                SELECT status FROM notification_webhook_delivery WHERE account_id=?
+                """, String.class, accountId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM notification_webhook_preference WHERE account_id=?
+                """, Integer.class, accountId));
     }
 
     private String createTask(MockHttpSession session, String url, String stage, String assignee, String title) throws Exception {
