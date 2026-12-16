@@ -50,6 +50,12 @@ const router = createRouter({
           ),
         },
         {
+          path: 'projects/agent-draft',
+          name: 'agent-draft',
+          component: () => import('../views/v2/AgentDraftView.vue'),
+          meta: { creator: true },
+        },
+        {
           path: 'projects/:projectId',
           name: 'project',
           component: () => import('../views/v2/ProjectDetailView.vue'),
@@ -106,6 +112,11 @@ const router = createRouter({
           ),
         },
         {
+          path: 'settings/agent',
+          name: 'agent-settings',
+          component: () => import('../views/v2/AgentSettingsView.vue'),
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: pickView(
@@ -146,6 +157,8 @@ router.beforeEach(async (to) => {
   if (to.path === '/join') {
     return '/'
   }
+
+  if (to.meta.creator && !session.isCreator) return { name: 'projects' }
 
   return true
 })

@@ -33,13 +33,7 @@ public class ProjectPageController {
 
     @PostMapping
     public ProjectPage create(@PathVariable Long projectId, @Valid @RequestBody PageRequest body) {
-        projects.requireWritable(projectId, account.requireCreator());
-        ProjectPage page = new ProjectPage();
-        page.setProjectId(projectId);
-        page.setTitle(body.title().strip());
-        page.setContent(body.content());
-        pages.insert(page);
-        return page;
+        return projects.createPage(account.requireCreator(), projectId, body.title(), body.content());
     }
 
     @PutMapping("/{pageId}")

@@ -30,7 +30,7 @@ a {
 
 /* Keep text readable on the existing light surfaces in both UI versions. */
 :root body,
-:root body *:not(.workspace-sidebar, .workspace-sidebar *) {
+:root body *:not(.workspace-sidebar, .workspace-sidebar *, .agent-surface, .agent-surface *) {
   color: #000 !important;
 }
 

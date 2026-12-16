@@ -20,24 +20,65 @@
               "icon": "lucide-file",
               "title": "首版使用范围"
             }
-          }
-        ]
-      },
-      {
-        "id": "fc8ae911accd24da",
-        "type": "tabs",
-        "children": [
+          },
           {
-            "id": "3942d40e0cf771df",
+            "id": "a6dbfe1a1ee9b05d",
             "type": "leaf",
             "state": {
-              "type": "graph",
-              "state": {},
-              "icon": "lucide-git-fork",
-              "title": "关系图谱"
+              "type": "markdown",
+              "state": {
+                "file": "file:E:/DEVELOP/christmas-tree/docs/clash-verge-proxy-setup.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "clash-verge-proxy-setup"
+            }
+          },
+          {
+            "id": "5f97bdaf76e25f29",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "file:E:/DEVELOP/3d-game/AGENTS.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "AGENTS"
+            }
+          },
+          {
+            "id": "5db3ee6337073322",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "file:E:/DEVELOP/服务器部署文档/Ubuntu-erH7/项目/YeOS.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "YeOS"
+            }
+          },
+          {
+            "id": "362a41cb5e9d9588",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "file:E:/DEVELOP/服务器部署文档/Ubuntu-erH7/服务器部署台账.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "服务器部署台账"
             }
           }
-        ]
+        ],
+        "currentTab": 4
       }
     ],
     "direction": "vertical"
@@ -204,8 +245,10 @@
       "bases:新建数据库": false
     }
   },
-  "active": "031798a3b9e2c4cd",
+  "active": "362a41cb5e9d9588",
   "lastOpenFiles": [
+    "file:E:/DEVELOP/3d-game/rainline/README.md",
+    "file:E:/DEVELOP/3d-game/AGENTS.md",
     "03-开发记录/2026-11-05-首版链路.md",
     "01-需求与设计/首版使用范围.md",
     "00-项目概览/项目首页.md",

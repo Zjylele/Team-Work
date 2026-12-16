@@ -47,7 +47,10 @@ onMounted(load)
   <div>
     <div class="head">
       <h1>项目</h1>
-      <el-button v-if="session.isCreator" type="primary" @click="dialog = true">新建项目</el-button>
+      <div v-if="session.isCreator">
+        <RouterLink :to="{ name: 'agent-draft' }">从文档建项目</RouterLink>
+        <el-button type="primary" style="margin-inline-start: 12px" @click="dialog = true">新建项目</el-button>
+      </div>
     </div>
     <div class="grid">
       <el-card

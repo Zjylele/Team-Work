@@ -86,6 +86,7 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView create(TeamMember creator, Long projectId, String title, String description,
                            Long assigneeId, Long stageId, String priority, String dueDate, String startDate) {
+        if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建任务");
         Project project = projectService.requireAccessible(projectId, creator);
         projects.lock(projectId);
         projectService.requireWritable(projectId, creator);
@@ -107,6 +108,17 @@ public class TaskService {
         tasks.insert(task);
         notifyAssignment(task, creator);
         return toView(task);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TaskView reassign(TeamMember actor, Long taskId, Long expectedAssigneeId, Long assigneeId) {
+        if (!TeamMember.CREATOR.equals(actor.getRole())) throw new ApiException(403, "只有创建者可以改派任务");
+        TaskItem task = lockTask(actor, taskId);
+        projectService.requireWritable(task.getProjectId(), actor);
+        if (!java.util.Objects.equals(task.getAssigneeId(), expectedAssigneeId)) {
+            throw new ApiException(409, "任务负责人已变化，请重新指定任务");
+        }
+        return update(actor, taskId, null, null, assigneeId, null, null, null, null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

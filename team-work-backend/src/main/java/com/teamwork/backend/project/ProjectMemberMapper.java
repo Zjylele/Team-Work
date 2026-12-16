@@ -10,8 +10,12 @@ import java.util.List;
 public interface ProjectMemberMapper {
     @Select("SELECT role FROM project_member WHERE project_id=#{projectId} AND account_id=#{accountId}")
     String role(long projectId, long accountId);
+    @Select("SELECT role FROM project_member WHERE project_id=#{projectId} AND account_id=#{accountId} FOR UPDATE")
+    String lockRole(long projectId, long accountId);
     @Insert("INSERT INTO project_member(project_id,account_id,role) VALUES(#{projectId},#{accountId},#{role}) ON DUPLICATE KEY UPDATE role=VALUES(role)")
     void put(long projectId, long accountId, String role);
+    @Insert("INSERT INTO project_member(project_id,account_id,role) VALUES(#{projectId},#{accountId},'MEMBER') ON DUPLICATE KEY UPDATE role=project_member.role")
+    int addIfAbsent(long projectId, long accountId);
     @Delete("DELETE FROM project_member WHERE project_id=#{projectId} AND account_id=#{accountId}")
     void remove(long projectId, long accountId);
     record Member(long accountId, String displayName, String role) {}
