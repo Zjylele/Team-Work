@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team-Work · 智能体验收清单</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6fc;color:#20213b;font:15px/1.7 "Microsoft YaHei",sans-serif}
+main,nav{max-width:900px;padding:0 20px;margin:auto}main{padding-bottom:60px}
+header{margin:34px 0 20px}header small,.id,a,summary{color:#483ab4;font-weight:600}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,4vw,34px);line-height:1.4;margin:6px 0 12px}h2{margin:30px 0 14px;font-size:22px}h3{font-size:17px;flex:1 1 160px}p{margin:10px 0}
+article,.guide,.warn{border:1px solid #dfdff1;background:#fff;border-radius:14px;margin:14px 0;padding:18px 22px;overflow-wrap:anywhere}
+.row,nav,.prompt{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.id{font:600 14px monospace;background:#eeebff;padding:6px 9px;border-radius:7px}
+a{text-underline-offset:4px}.row a{font-size:14px}select,button,textarea{font:inherit;border:1px solid #c8c9e0;border-radius:8px;padding:5px 10px;background:white;color:inherit}
+button,select,summary{cursor:pointer}summary{font-size:13px}textarea{width:100%;margin-top:10px}
+.warn{background:#fff6e4;color:#874417;border-color:#f0d4b6}.expected,.prompt{padding:10px 12px;background:#f1f3fd;border-radius:9px}
+.prompt{background:#f6f7fa;margin-top:8px}code{flex:1;font:inherit}button{color:#4537bc;font-size:14px}
+.bar{position:sticky;top:0;background:#fff;border-block:1px solid #e4e2f1}nav{padding-block:12px}
+progress{flex:1;min-width:60px;max-width:230px;accent-color:#5043d9}#export{margin-left:auto;background:#4236b8;color:white;border:none;padding:7px 16px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e5e6ef;text-align:left;padding:7px}th{background:#f2f2fa}td:last-child{white-space:nowrap}
+[data-result="通过"] select{background:#e7f8ef;color:#11643b}[data-result="异常"] select{background:#fff1ef;color:#a42418}
+@media(max-width:550px){main,nav{padding-inline:12px}article,.guide{padding:14px}progress{display:none}th,td{padding:5px}nav{font-size:13px;gap:6px}h3{flex-basis:60%}}
+@media print{article{break-inside:avoid}.bar{position:static}button,progress{display:none}body{background:white}}
+</style>
+</head>
+<body>
+<main style="padding-bottom:0">
+<header><small>TEAM-WORK　/　2026.12.14　/　手动验收</small>
+<h1>校园自习室预约试点 · 智能体测试</h1>
+<p>用团队创建者账号登录。先做查询和草案，最后按需测试真实写入。所有上传材料均为合成样例。</p></header>
+<section class="guide"><div class="row"><strong>上传材料</strong>
+<a href="01-自习室预约试点-正常.txt" download>01　正常样例 TXT ↓</a><a href="02-自习室预约试点-异常.txt" download>02　异常样例 TXT ↓</a></div>
+<p>在<a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">从文档建项目</a>中一次只选一个文件。也可打开 TXT 复制全文，勿同时粘贴和上传。</p>
+<p>以下数量和日期按本地规则提取核对。若页面显示材料会外发，先确认团队允许，模型拆解可能与对照表不同。无需为测试调整外发策略。</p>
+<p>这张表离线使用，项目链接在新标签打开。测试标记与备注只保留在当前页面，刷新或关闭前请导出结果。表单不会向项目自动提交操作。</p></section>
+</main>
+<div class="bar"><nav><strong id="count" aria-live="polite">已记录 0 / 13</strong><progress value="0" max="13" aria-label="记录进度"></progress><span id="fail">异常 0</span><button id="export">导出结果</button></nav></div>
+<main>
+<h2>准备与对话</h2>
+<article data-id="C01">
+<div class="row"><span class="id">C01</span><h3>核对现有模型</h3><a href="http://localhost:5173/settings/agent" target="_blank" rel="noopener noreferrer">设置 ↗</a>
+<select aria-label="C01 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>查看供应商、启停、场景绑定和材料外发策略。打开 DeepSeek 的“编辑”，确认模型 ID 后点“取消”。</p>
+
+
+<p class="expected"><strong>预期</strong>　现有配置仍保留。已配置不代表已连通。无需重填密钥或保存设置。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="C01 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="C02">
+<div class="row"><span class="id">C02</span><h3>测试连接（可选）</h3><a href="http://localhost:5173/settings/agent" target="_blank" rel="noopener noreferrer">设置 ↗</a>
+<select aria-label="C02 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>打开已启用供应商的“编辑”，点一次“测试连接”，查看反馈后取消。此操作会请求真实模型，可能计费。</p>
+
+
+<p class="expected"><strong>预期</strong>　显示成功和耗时，或说明失败原因。对比调用记录的最新时间和结果。失败时先记录提示，不要反复点击。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="C02 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="A01">
+<div class="row"><span class="id">A01</span><h3>统计可见项目</h3><a href="http://localhost:5173/projects" target="_blank" rel="noopener noreferrer">项目 ↗</a>
+<select aria-label="A01 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>记下列表“全部”的数量，在项目列表右侧助手发送下方指令。对话会调用已配置的模型，可能计费。</p>
+<div class="prompt"><code>请只查询当前团队一共有几个项目，不要执行任何修改。</code><button type="button">复制</button></div>
+
+<p class="expected"><strong>预期</strong>　返回的数量与当前账号可见范围一致，项目总数不变。没有业务写入回执。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="A01 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="A02">
+<div class="row"><span class="id">A02</span><h3>区分提问和写入</h3><a href="http://localhost:5173/projects" target="_blank" rel="noopener noreferrer">项目 ↗</a>
+<select aria-label="A02 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>在一个已有的测试项目详情中确认助手顶部项目名。分别发送以下两句，每句单独发送。</p>
+<div class="prompt"><code>当前项目进展怎么样？</code><button type="button">复制</button></div><div class="prompt"><code>这个项目有哪些待办？</code><button type="button">复制</button></div>
+
+<p class="expected"><strong>预期</strong>　仅展示该项目的进度、待办或澄清问题。刷新后核对项目和任务数量没有增加。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="A02 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="A03">
+<div class="row"><span class="id">A03</span><h3>目标不存在时保留线索</h3><a href="http://localhost:5173/projects" target="_blank" rel="noopener noreferrer">项目 ↗</a>
+<select aria-label="A03 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>先搜索并确认“验收1214-不存在的项目”不存在，再回项目列表发送指令。有组合入口时打开检查。</p>
+<div class="prompt"><code>把测试成员甲和测试成员乙都加入“验收1214-不存在的项目”。</code><button type="button">复制</button></div>
+
+<p class="expected"><strong>预期</strong>　应补问、提示缺少信息或转到组合预览。不可自动新建项目、错选已有项目或添加成员。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="A03 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+<h2>文档立项</h2>
+<article data-id="B01">
+<div class="row"><span class="id">B01</span><h3>生成正常草案</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="B01 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>只上传文件 01，正文留空。出现“我确认材料为合成样本”时勾选，点“生成草案”。草案会保存在服务端。</p>
+
+
+<p class="expected"><strong>预期</strong>　本地提取应得到“验收1214-自习室预约试点”，私有，4 个材料阶段、6 项任务、1 个迭代、1 个里程碑。尚未生成正式项目。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="B01 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="B02">
+<div class="row"><span class="id">B02</span><h3>核对日期和负责人</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="B02 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>按下方对照表核对任务。负责人预填名为 root，若与团队显示名不一致，在草案内批量指定可接收任务的测试成员。</p>
+
+<table><thead><tr><th>阶段</th><th>任务</th><th>截止日期</th></tr></thead><tbody><tr><td>需求分析</td><td>梳理预约时段与取消规则</td><td>2026-12-16</td></tr><tr><td>需求分析</td><td>整理2026-11-30的历史座位清单</td><td>2026-12-17</td></tr><tr><td>开发</td><td>实现空位查询和预约页面</td><td>2026-12-20</td></tr><tr><td>开发</td><td>完成重复预约拦截与取消释放</td><td>2026-12-22</td></tr><tr><td>验证</td><td>验证到场签到与爽约记录</td><td>2026-12-24</td></tr><tr><td>交付</td><td>提交试点验收报告</td><td>2026-12-25</td></tr></tbody></table><p>迭代为 2026-12-16 至 2026-12-25，里程碑“试点验收”的目标日期为 2026-12-25。</p>
+<p class="expected"><strong>预期</strong>　第一项跨行信息合并为同一项任务。第二项标题保留 2026-11-30，截止日是 2026-12-17。每个负责人均可核对。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="B02 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="B03">
+<div class="row"><span class="id">B03</span><h3>修改、保存和恢复</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="B03 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>把第 5 项截止日从 12 月 24 日改为 12 月 23 日，给迭代关联前两项任务。点击“保存草稿”，刷新并从最近记录重新打开。</p>
+
+
+<p class="expected"><strong>预期</strong>　改动保留。核对任务来源、关联和预览。未勾选跳过立项说明时，检查《立项说明》及《项目执行计划书》。停在确认前。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="B03 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="B04">
+<div class="row"><span class="id">B04</span><h3>检查三处异常</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="B04 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>另开立项页，仅上传文件 02 并生成草案。如有需要，先为第 2、3 项匹配实际成员。</p>
+
+
+<p class="expected"><strong>预期</strong>　第 1 项缺负责人，第 2 项截止日 2026-12-32 无效，里程碑给出了 12 月 22 至 24 日的区间。应提示问题并阻止创建。第 3 项中文日期应识别为 2026-12-23。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="B04 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="B05">
+<div class="row"><span class="id">B05</span><h3>逐项解除阻塞</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="B05 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>给第 1 项选负责人；把第 2 项截止日改为 2026-12-22；在里程碑点“采用当前目标日期”。保存草稿。</p>
+
+
+<p class="expected"><strong>预期</strong>　里程碑仅保留 2026-12-24。三处问题解除，其他必填项有效时可确认。保留为草稿即可。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="B05 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+<h2>可选的真实写入</h2><p class="warn">以下操作会写入当前数据库，可能通知被指派人。仅在测试项目和测试成员范围内执行。只看预览可直接跳过。</p>
+<article data-id="W01">
+<div class="row"><span class="id">W01</span><h3>从草案创建项目</h3><a href="http://localhost:5173/projects/agent-draft" target="_blank" rel="noopener noreferrer">立项 ↗</a>
+<select aria-label="W01 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>只对文件 01 的草案执行。核对名称、私有可见性、成员和任务，确认没有同名项目后点一次“确认并创建”，在确认框中同意。</p>
+
+
+<p class="expected"><strong>预期</strong>　回执指向新项目。核对 6 项任务、两项计划、保存后的日期和文档。刷新后应仍是同一份回执。若超时，先查最近记录和项目列表。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="W01 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="W02">
+<div class="row"><span class="id">W02</span><h3>单条对话创建任务</h3><a href="http://localhost:5173/projects" target="_blank" rel="noopener noreferrer">项目 ↗</a>
+<select aria-label="W02 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>进入 W01 新项目，确认助手范围正确，且开发阶段已有可指派成员 root。名字不同请先替换。发送可能直接写入，请勿重复发送。</p>
+<div class="prompt"><code>在当前项目的开发阶段给 root 创建任务“验收1214-检查预约日志”，截止日期为2026-12-26。</code><button type="button">复制</button></div>
+
+<p class="expected"><strong>预期</strong>　核对任务标题、阶段、负责人和 2026-12-26 截止日。若补问，只补充缺少的信息。检查回执与任务列表一致。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="W02 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article>
+
+<article data-id="W03">
+<div class="row"><span class="id">W03</span><h3>组合操作与二次确认</h3><a href="http://localhost:5173/projects" target="_blank" rel="noopener noreferrer">项目 ↗</a>
+<select aria-label="W03 测试结果"><option>待测</option><option>通过</option><option>异常</option><option>跳过</option></select></div>
+<p>在 W01 项目打开“组合操作”，选择该项目，创建“验收1214-核对统计”和“验收1214-核对签到”两项任务。选有效阶段及负责人，保存预览。修改第二项标题后再保存预览。</p>
+
+
+<p class="expected"><strong>预期</strong>　预览时没有新增任务，修改后旧预览不能直接执行。若决定执行，点一次“确认执行”，核对回执和两项任务。多人试验可改用添加成员、建任务、改派的顺序。</p>
+<details><summary>记录实际结果</summary><textarea aria-label="W03 实际结果" rows="3" placeholder="记录输入、实际结果、提示文字或回执编号。请勿填写密钥。"></textarea></details>
+</article></main>
+<script>
+const cards = Array.from(document.querySelectorAll('article'))
+function update(){
+ let done=0, failures=0
+ for(const card of cards){
+  const value=card.querySelector('select').value
+  card.dataset.result=value
+  if(value!=='待测') done++
+  if(value==='异常') failures++
+ }
+ document.querySelector('#count').textContent='已记录 '+done+' / '+cards.length
+ document.querySelector('progress').value=done
+ document.querySelector('#fail').textContent='异常 '+failures
+}
+document.addEventListener('change',e=>{
+ if(e.target.tagName!=='SELECT')return
+ if(e.target.value==='异常')e.target.closest('article').querySelector('details').open=true
+ update()
+})
+document.querySelectorAll('.prompt button').forEach(b=>b.onclick=async()=>{
+ const code=b.previousElementSibling
+ try{await navigator.clipboard.writeText(code.textContent);b.textContent='已复制'}
+ catch{const r=document.createRange();r.selectNodeContents(code);const s=window.getSelection();s.removeAllRanges();s.addRange(r);b.textContent='请按 Ctrl+C'}
+})
+document.querySelector('#export').onclick=()=>{
+ const lines=['Team-Work 智能体验收记录',new Date().toLocaleString('zh-CN'),document.querySelector('#count').textContent+'　'+document.querySelector('#fail').textContent]
+ for(const c of cards)lines.push('',c.dataset.id+'　'+c.querySelector('h3').textContent+'　'+c.querySelector('select').value,c.querySelector('textarea').value.trim()||'无备注')
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/plain;charset=utf-8'}))
+ a.download='智能体验收结果-1214.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+update()
+</script>
+</body></html>
