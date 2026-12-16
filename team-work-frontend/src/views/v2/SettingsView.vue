@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import TeamMembership from '../../components/TeamMembership.vue'
 import { ElMessage } from 'element-plus'
 import LayoutToggle from '../../components/v2/LayoutToggle.vue'
 import { profileApi } from '../../api/client'
@@ -33,15 +34,6 @@ async function savePassword() {
   }
 }
 
-async function regenerate() {
-  try {
-    await session.regenerateInvite()
-    ElMessage.success('邀请码已更新，旧码立即失效')
-  } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '无法重新生成')
-  }
-}
-
 async function logout() {
   await session.logout()
   await router.push('/login')
@@ -53,7 +45,7 @@ async function logout() {
     <header class="v2-page-header">
       <div>
         <h1 class="v2-title">个人设置</h1>
-        <p class="v2-subtitle">账号、外观与团队邀请</p>
+        <p class="v2-subtitle">账号、外观与团队管理</p>
       </div>
       <RouterLink class="agent-settings-link" :to="{ name: 'agent-settings' }">团队智能体</RouterLink>
     </header>
@@ -85,10 +77,8 @@ async function logout() {
       </el-form>
     </el-card>
 
-    <el-card v-if="session.isCreator" shadow="never" class="v2-card block">
-      <h2 class="section">邀请码</h2>
-      <p>当前邀请码：{{ session.team?.inviteCode }}</p>
-      <el-button @click="regenerate">重新生成</el-button>
+    <el-card shadow="never" class="v2-card block">
+      <TeamMembership />
     </el-card>
 
     <el-card shadow="never" class="v2-card block">

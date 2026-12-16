@@ -35,6 +35,7 @@ class TaskWorkflow {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Config save(TeamMember actor, Long projectId, Config config) {
+        actor = access.requireActiveMembership(actor, false);
         access.requireAccessible(projectId, actor);
         projects.lock(projectId);
         var role = access.role(access.requireAccessible(projectId, actor), actor);

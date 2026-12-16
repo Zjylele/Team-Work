@@ -73,6 +73,11 @@ class AgentRuns {
     }
 
     Response submit(Request request) {
+        TeamMember actor = account.requireMember();
+        return AgentMembershipScope.capture(actor).call(() -> submit(actor, request));
+    }
+
+    private Response submit(TeamMember actor, Request request) {
         if (!settings.enabled()) throw new ApiException(403, "团队已暂停智能体，仍可查询历史回执");
         String message = request.message() == null ? "" : request.message().strip();
         if (message.isEmpty() && request.choiceId() == null) {
@@ -84,7 +89,6 @@ class AgentRuns {
         } catch (DateTimeException ex) {
             throw new ApiException(400, "无法识别时区，请刷新页面后重试");
         }
-        TeamMember actor = account.requireMember();
         checkProject(actor, request.projectId());
         Scope scope = scope(actor, request.projectId());
         String hash = digest(json.writeValueAsString(request));
@@ -100,13 +104,13 @@ class AgentRuns {
         try {
             intent = interpret(actor, request, message, claim);
         } catch (AgentModel.ProviderException ex) {
-            return fail(scope, request.requestId(), claim, "RETRY", "模型暂时未能处理请求，可以重试。");
+            return fail(actor, scope, request.requestId(), claim, "RETRY", "模型暂时未能处理请求，可以重试。");
         }
 
         try {
-            return transactions.execute(tx -> finish(scope, request, claim, intent, zone));
+            return transactions.execute(tx -> finish(actor, scope, request, claim, intent, zone));
         } catch (ApiException ex) {
-            return fail(scope, request.requestId(), claim, "FAILED", ex.getMessage());
+            return fail(actor, scope, request.requestId(), claim, "FAILED", ex.getMessage());
         }
     }
 
@@ -120,9 +124,10 @@ class AgentRuns {
         Run run = requireRun(scope(actor, null), id);
         Scope scope = new Scope(actor.getTeamId(), actor.getAccountId(), run.page());
         transactions.executeWithoutResult(tx -> {
+            TeamMember locked = settings.lockActor(actor, false);
             store.lockScope(scope);
             Run current = requireRun(scope, id);
-            response(id, current, actor);
+            response(id, current, locked);
             if (List.of("PROCESSING", "QUESTION", "RETRY").contains(current.status())) {
                 AgentResult canceled = result("NO_ACTION", "已取消本次指令。");
                 save(scope, id, current.attempt(), canceled.status(), null, canceled);
@@ -131,6 +136,7 @@ class AgentRuns {
     }
 
     private Claim reserve(TeamMember actor, Scope scope, Request request, String hash, ZoneId zone) {
+        actor = settings.lockActor(actor, false);
         UUID id = request.requestId();
         UUID head = store.lockScope(scope);
         Run existing = store.find(scope, id);
@@ -344,11 +350,10 @@ class AgentRuns {
         return null;
     }
 
-    private Response finish(Scope scope, Request request, Claim claim, AgentIntent intent, ZoneId zone) {
+    private Response finish(TeamMember origin, Scope scope, Request request, Claim claim, AgentIntent intent, ZoneId zone) {
+        TeamMember actor = settings.lockActor(origin, false);
         UUID id = request.requestId();
         UUID head = store.lockScope(scope);
-        TeamMember actor = account.requireMember();
-        if (!scope.equals(scope(actor, request.projectId()))) throw new ApiException(409, "团队已切换，请重新发起指令");
         Run live = requireRun(scope, id);
         if (!claim.attempt().equals(live.attempt()) || !"PROCESSING".equals(live.status())) {
             return response(id, live, actor);
@@ -386,13 +391,10 @@ class AgentRuns {
         return view(id, outcome);
     }
 
-    private Response fail(Scope scope, UUID id, Claim claim, String status, String message) {
+    private Response fail(TeamMember origin, Scope scope, UUID id, Claim claim, String status, String message) {
         return transactions.execute(tx -> {
+            TeamMember actor = settings.lockActor(origin, false);
             store.lockScope(scope);
-            TeamMember actor = account.requireMember();
-            if (actor.getTeamId() != scope.team() || actor.getAccountId() != scope.actor()) {
-                throw new ApiException(404, "指令不存在");
-            }
             Run run = requireRun(scope, id);
             if (claim.attempt().equals(run.attempt()) && "PROCESSING".equals(run.status())) {
                 AgentResult failed = result(status, message);

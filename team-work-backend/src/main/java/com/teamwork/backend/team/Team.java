@@ -16,6 +16,6 @@ public class Team {
     private String name;
     private String inviteCode;
     private Long createdBy;
-    private Integer singleRow;
+    private Long ownerId;
     private LocalDateTime createdAt;
 }

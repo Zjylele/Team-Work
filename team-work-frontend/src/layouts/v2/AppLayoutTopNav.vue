@@ -13,7 +13,7 @@ const { session, active, items, logout, go } = useLayoutSession()
         <div class="mark" aria-hidden="true" />
         <div>
           <div class="name">{{ session.team?.name || '团队' }}</div>
-          <div class="role">{{ session.isCreator ? '创建者' : '成员' }}</div>
+          <div class="role">{{ session.isCreator ? '队长' : '成员' }}</div>
         </div>
       </div>
       <nav class="nav" aria-label="主导航">

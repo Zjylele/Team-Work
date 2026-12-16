@@ -23,6 +23,15 @@ export const authApi = {
   logout: () => post<{ message: string }>('/api/auth/logout'),
 }
 
+// Bind a confirmation to the team displayed, even if another device switches teams.
+function postForTeam<T>(path: string, teamId: number, body?: unknown) {
+  return request<T>(path, {
+    method: 'POST',
+    headers: { 'X-Team-Id': String(teamId) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
 export const teamApi = {
   current: async (): Promise<Team | null> => {
     try {
@@ -36,7 +45,9 @@ export const teamApi = {
   },
   create: (name: string) => post<Team>('/api/team', { name }),
   join: (code: string) => post<Team>('/api/team/join', { code }),
-  regenerateInvite: () => post<Team>('/api/team/invite'),
+  regenerateInvite: (teamId: number) => postForTeam<Team>('/api/team/invite', teamId),
+  transfer: (teamId: number, accountId: number) => postForTeam<Team>('/api/team/transfer', teamId, { accountId }),
+  leave: (teamId: number) => postForTeam<void>('/api/team/leave', teamId),
   members: async (): Promise<TeamMemberView[] | null> => {
     try {
       return await get<TeamMemberView[]>('/api/team/members')
