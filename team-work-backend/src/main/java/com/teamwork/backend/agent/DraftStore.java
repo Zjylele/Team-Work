@@ -42,14 +42,14 @@ class DraftStore {
     }
 
     Row find(TeamMember actor, UUID id, boolean lock) {
-        return db.query("SELECT * FROM agent_draft WHERE team_id=? AND actor_id=? AND id=? AND expires_at>NOW()"
+        return db.query("SELECT * FROM agent_draft WHERE team_id=? AND actor_id=? AND id=? AND revoked_at IS NULL AND expires_at>NOW()"
                         +(lock?" FOR UPDATE":""),this::map,actor.getTeamId(),actor.getAccountId(),id.toString())
                 .stream().findFirst().orElseThrow(()->new ApiException(404,"草案不存在或已过期"));
     }
 
     List<View> list(TeamMember actor) {
         return db.query("""
-                SELECT * FROM agent_draft WHERE team_id=? AND actor_id=? AND expires_at>NOW()
+                SELECT * FROM agent_draft WHERE team_id=? AND actor_id=? AND revoked_at IS NULL AND expires_at>NOW()
                 ORDER BY updated_at DESC
                 """,this::map,actor.getTeamId(),actor.getAccountId()).stream().map(Row::view).toList();
     }
@@ -69,14 +69,14 @@ class DraftStore {
         return db.update("""
                 UPDATE agent_draft SET version=version+1,status='EDITING',material=NULL,message='',
                   data_json=?,preview_json=?,preview_date=?,template_json=?
-                WHERE id=? AND version=? AND status IN ('GENERATING','EDITING','FAILED') AND expires_at>NOW()
+                WHERE id=? AND version=? AND revoked_at IS NULL AND status IN ('GENERATING','EDITING','FAILED') AND expires_at>NOW()
                 """,json.writeValueAsString(data),json.writeValueAsString(preview),date,template,id.toString(),version)==1;
     }
 
     void generation(UUID id,int version,String status,String message) {
         db.update("""
                 UPDATE agent_draft SET version=version+1,status=?,message=?
-                WHERE id=? AND version=? AND status IN ('GENERATING','FAILED')
+                WHERE id=? AND version=? AND revoked_at IS NULL AND status IN ('GENERATING','FAILED')
                 """,status,message,id.toString(),version);
     }
 
@@ -105,7 +105,7 @@ class DraftStore {
 
     void failure(TeamMember actor,UUID id,int version,String message) {
         db.update("""
-                UPDATE agent_draft SET message=? WHERE id=? AND team_id=? AND actor_id=? AND version=? AND status='EDITING'
+                UPDATE agent_draft SET message=? WHERE id=? AND team_id=? AND actor_id=? AND version=? AND revoked_at IS NULL AND status='EDITING'
                 """,message.substring(0,Math.min(message.length(),500)),id.toString(),actor.getTeamId(),actor.getAccountId(),version);
     }
 
@@ -113,7 +113,7 @@ class DraftStore {
     void recover() {
         db.update("""
                 UPDATE agent_draft SET status='FAILED',version=version+1,message='生成中断，请重试'
-                WHERE status='GENERATING' AND updated_at < NOW() - INTERVAL 5 MINUTE
+                WHERE status='GENERATING' AND revoked_at IS NULL AND updated_at < NOW() - INTERVAL 5 MINUTE
                 """);
         db.update("""
                 UPDATE agent_draft SET data_json='null',preview_json='null',template_json=NULL,

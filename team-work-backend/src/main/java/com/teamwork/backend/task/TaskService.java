@@ -78,6 +78,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(TeamMember creator, Long taskId) {
+        creator = projectService.requireActiveMembership(creator, true);
         TaskItem task = lockTask(creator, taskId);
         projectService.requireWritable(task.getProjectId(), creator);
         tasks.deleteById(taskId);
@@ -86,6 +87,7 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView create(TeamMember creator, Long projectId, String title, String description,
                            Long assigneeId, Long stageId, String priority, String dueDate, String startDate) {
+        creator = projectService.requireActiveMembership(creator, true);
         if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建任务");
         Project project = projectService.requireAccessible(projectId, creator);
         projects.lock(projectId);
@@ -112,6 +114,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView reassign(TeamMember actor, Long taskId, Long expectedAssigneeId, Long assigneeId) {
+        actor = projectService.requireActiveMembership(actor, true);
         if (!TeamMember.CREATOR.equals(actor.getRole())) throw new ApiException(403, "只有创建者可以改派任务");
         TaskItem task = lockTask(actor, taskId);
         projectService.requireWritable(task.getProjectId(), actor);
@@ -124,6 +127,7 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView update(TeamMember actor, Long taskId, String title, String description,
                            Long assigneeId, Long stageId, String priority, String dueDate, String startDate) {
+        actor = projectService.requireActiveMembership(actor, false);
         TaskItem task = lockTask(actor, taskId);
         projectService.requireWritable(task.getProjectId(), actor);
         if (!TeamMember.CREATOR.equals(actor.getRole())) {
@@ -186,6 +190,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView start(TeamMember member, Long taskId) {
+        member = projectService.requireActiveMembership(member, false);
         TaskItem task = requireOwnTask(member, taskId);
         projectService.requireWritable(task.getProjectId(), member);
         if (!TaskItem.TODO.equals(task.getStatus())) {
@@ -200,6 +205,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView complete(TeamMember member, Long taskId) {
+        member = projectService.requireActiveMembership(member, false);
         TaskItem task = requireOwnTask(member, taskId);
         projectService.requireWritable(task.getProjectId(), member);
         if (!TaskItem.DOING.equals(task.getStatus())) {
@@ -218,6 +224,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView correct(TeamMember creator, Long taskId, String status) {
+        creator = projectService.requireActiveMembership(creator, true);
         if (!TaskItem.valid(status)) {
             throw new ApiException(400, "状态只能是待开始、进行中或已完成");
         }
@@ -225,6 +232,14 @@ public class TaskService {
         projectService.requireWritable(task.getProjectId(), creator);
         if (!status.equals(task.getStatus())) {
             String previousStatus = task.getStatus();
+            if (TaskItem.DONE.equals(previousStatus)) {
+                try {
+                    projectService.requireAssignable(task.getProjectId(), task.getAssigneeId(), creator.getTeamId());
+                } catch (ApiException ex) {
+                    if (ex.getStatus() != 400) throw ex;
+                    throw new ApiException(409, "请先将任务改派给当前可处理的团队成员，再重新打开");
+                }
+            }
             if (!TaskItem.TODO.equals(status) && TaskItem.TODO.equals(previousStatus)) {
                 requireCompletedPredecessors(task);
             }
@@ -244,6 +259,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView decide(TeamMember actor, Long taskId, Long approvalId, boolean approved, String comment) {
+        actor = projectService.requireActiveMembership(actor, false);
         TaskItem task = lockTask(actor, taskId);
         projectService.requireWritable(task.getProjectId(), actor);
         var approval = requireApproval(taskId, approvalId);
@@ -263,6 +279,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView reassignApproval(TeamMember actor, Long taskId, Long approvalId) {
+        actor = projectService.requireActiveMembership(actor, false);
         TaskItem task = lockTask(actor, taskId);
         var project = projectService.requireAccessible(task.getProjectId(), actor);
         String role = projectService.role(project, actor);
@@ -329,6 +346,7 @@ public class TaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CommentView comment(TeamMember member, Long taskId, String content) {
+        member = projectService.requireActiveMembership(member, false);
         TaskItem task = requireTask(member, taskId);
         projectService.requireWritable(task.getProjectId(), member);
         TaskComment comment = new TaskComment();
@@ -341,7 +359,7 @@ public class TaskService {
         recipients.add(task.getAssigneeId());
         if (!TeamMember.CREATOR.equals(member.getRole())) {
             Team team = teamService.requireTeam(member.getTeamId());
-            recipients.add(team.getCreatedBy());
+            recipients.add(team.getOwnerId());
         }
         recipients.remove(member.getAccountId());
         for (Long recipientId : recipients) {
@@ -383,7 +401,7 @@ public class TaskService {
             return;
         }
         Team team = teamService.requireTeam(actor.getTeamId());
-        notifyAutomation(task, team.getCreatedBy(), actor, type, false);
+        notifyAutomation(task, team.getOwnerId(), actor, type, false);
     }
 
     private void notifyAutomation(TaskItem task, Long recipient, TeamMember actor, String type, boolean assignment) {

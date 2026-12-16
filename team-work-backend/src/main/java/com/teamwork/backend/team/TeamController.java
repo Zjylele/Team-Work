@@ -1,14 +1,18 @@
 package com.teamwork.backend.team;
 
+import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.common.CurrentAccount;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -50,9 +54,33 @@ public class TeamController {
     }
 
     @PostMapping("/api/team/invite")
-    public TeamService.TeamView regenerate() {
-        return teamService.regenerateInvite(currentAccount.requireCreator());
+    public TeamService.TeamView regenerate(@RequestHeader(value = "X-Team-Id", required = false) String expected) {
+        return teamService.regenerateInvite(checkTeam(currentAccount.requireCreator(), expected));
     }
+
+    @PostMapping("/api/team/transfer")
+    public TeamService.TeamView transfer(@Valid @RequestBody TransferRequest request,
+                                         @RequestHeader(value = "X-Team-Id", required = false) String expected) {
+        return teamService.transfer(checkTeam(currentAccount.requireCreator(), expected), request.accountId());
+    }
+
+    @PostMapping("/api/team/leave")
+    public ResponseEntity<Void> leave(@RequestHeader(value = "X-Team-Id", required = false) String expected) {
+        teamService.leave(checkTeam(currentAccount.requireMember(), expected));
+        return ResponseEntity.noContent().build();
+    }
+
+    // A stale tab may only assert its previous context, never select another team.
+    private TeamMember checkTeam(TeamMember member, String expected) {
+        if (expected != null && !member.getTeamId().toString().equals(expected)) {
+            throw new ApiException(409, "当前团队已变化，请刷新后重试");
+        }
+        return member;
+    }
+
+    public record TransferRequest(
+            @NotNull(message = "请选择新队长") @Positive(message = "请选择新队长") Long accountId
+    ) {}
 
     public record NameRequest(
             @NotBlank(message = "请填写团队名称")

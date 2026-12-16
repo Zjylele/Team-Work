@@ -1,6 +1,7 @@
 package com.teamwork.backend.project;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.task.TaskItem;
 import com.teamwork.backend.task.TaskMapper;
@@ -8,6 +9,7 @@ import com.teamwork.backend.team.TeamMember;
 import com.teamwork.backend.team.TeamMemberMapper;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,8 +31,9 @@ public class ProjectService {
     private final TeamMemberMapper teamMembers;
     private final ProjectTemplateService templates;
     private final ProjectPageMapper pages;
+    private final JdbcTemplate db;
 
-    public ProjectService(ProjectMapper projects, StageMapper stages, TaskMapper tasks, ProjectMemberMapper projectMembers, TeamMemberMapper teamMembers, ProjectTemplateService templates, ProjectPageMapper pages) {
+    public ProjectService(ProjectMapper projects, StageMapper stages, TaskMapper tasks, ProjectMemberMapper projectMembers, TeamMemberMapper teamMembers, ProjectTemplateService templates, ProjectPageMapper pages, JdbcTemplate db) {
         this.projects = projects;
         this.stages = stages;
         this.tasks = tasks;
@@ -38,6 +41,7 @@ public class ProjectService {
         this.teamMembers = teamMembers;
         this.templates = templates;
         this.pages = pages;
+        this.db = db;
     }
 
     public List<ProjectView> list(TeamMember member) {
@@ -52,18 +56,24 @@ public class ProjectService {
 
     @Transactional
     public ProjectView rename(TeamMember creator, Long projectId, String name) {
-        Project project = requireAccessible(projectId, creator);
-        requireWritable(projectId, creator);
+        TeamMember active = requireActiveTeamActor(creator, projectId, true);
+        Project project = requireAccessible(projectId, active);
+        requireWritable(projectId, active);
+        if ("PRIVATE".equals(project.getVisibility()) && !active.getAccountId().equals(project.getOwnerId())) throw new ApiException(403, "无权修改该项目");
+        projects.update(null, new LambdaUpdateWrapper<Project>().eq(Project::getId, projectId)
+                .eq(Project::getTeamId, active.getTeamId()).set(Project::getName, name));
         project.setName(name);
-        if (project.getVisibility() != null && "PRIVATE".equals(project.getVisibility()) && !creator.getAccountId().equals(project.getOwnerId())) throw new ApiException(403, "无权修改该项目");
-        projects.updateById(project);
         return ProjectView.from(project);
     }
 
     @Transactional
     public void delete(TeamMember creator, Long projectId) {
-        requireAccessible(projectId, creator);
-        requireWritable(projectId, creator);
+        TeamMember active = requireActiveTeamActor(creator, projectId, true);
+        Project project = requireAccessible(projectId, active);
+        requireWritable(projectId, active);
+        if ("PRIVATE".equals(project.getVisibility()) && !active.getAccountId().equals(project.getOwnerId())) {
+            throw new ApiException(403, "无权删除该项目");
+        }
         projects.deleteById(projectId);
     }
 
@@ -79,7 +89,7 @@ public class ProjectService {
 
     @Transactional
     public ProjectView create(TeamMember creator, String name, Long templateId, String visibility, Brief brief) {
-        if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建项目");
+        requireActiveTeamActor(creator, null, true);
         if (name == null || name.isBlank() || name.length() > 64) throw new ApiException(400, "请填写 64 字符以内的项目名称");
         if (!"PRIVATE".equals(visibility) && !"SHARED".equals(visibility)) throw new ApiException(400, "visibility 只能是 PRIVATE 或 SHARED");
         Project project = new Project();
@@ -145,19 +155,24 @@ public class ProjectService {
     @Transactional
     public ProjectView updateVisibility(TeamMember actor, Long projectId, String visibility) {
         if (!"PRIVATE".equals(visibility) && !"SHARED".equals(visibility)) throw new ApiException(400, "visibility 只能是 PRIVATE 或 SHARED");
-        Project p = requireInTeam(projectId, actor.getTeamId());
-        if (!actor.getAccountId().equals(p.getOwnerId()) && !TeamMember.CREATOR.equals(actor.getRole())) throw new ApiException(403, "无权修改项目可见性");
-        p.setVisibility(visibility); projects.updateById(p);
-        return new ProjectView(p.getId(), p.getName(), p.getVisibility(), actor.getAccountId().equals(p.getOwnerId()) ? "OWNER" : "ADMIN");
+        TeamMember active = requireActiveTeamActor(actor, projectId, false);
+        Project p = requireAccessible(projectId, active);
+        if (!active.getAccountId().equals(p.getOwnerId()) &&
+                ("PRIVATE".equals(p.getVisibility()) || !TeamMember.CREATOR.equals(active.getRole()))) {
+            throw new ApiException(403, "无权修改项目可见性");
+        }
+        projects.update(null, new LambdaUpdateWrapper<Project>().eq(Project::getId, projectId)
+                .eq(Project::getTeamId, active.getTeamId()).set(Project::getVisibility, visibility));
+        return new ProjectView(p.getId(), p.getName(), visibility, active.getAccountId().equals(p.getOwnerId()) ? "OWNER" : "ADMIN");
     }
 
     @Transactional
     public void setMemberRole(TeamMember actor, Long projectId, Long accountId, String role) {
-        Project p = requireMemberManager(actor, projectId);
+        TeamMember active = requireActiveTeamActor(actor, projectId, false);
+        Project p = requireMemberManager(active, projectId);
         if (accountId.equals(p.getOwnerId())) throw new ApiException(400, "不能修改项目所有者角色");
         if (!List.of("ADMIN", "MEMBER", "VIEWER").contains(role)) throw new ApiException(400, "无效的项目角色");
         requireTeamMember(p.getTeamId(), accountId);
-        if (projects.lock(projectId) == null) throw new ApiException(404, "项目不存在");
         projectMembers.put(projectId, accountId, role);
     }
 
@@ -171,20 +186,44 @@ public class ProjectService {
 
     @Transactional
     public MemberAddition addMemberIfAbsent(TeamMember actor, Long projectId, Long accountId) {
-        Project project = requireMemberManager(actor, projectId);
+        TeamMember active = requireActiveTeamActor(actor, projectId, false);
+        Project project = requireMemberManager(active, projectId);
         requireTeamMember(project.getTeamId(), accountId);
         if (accountId.equals(project.getOwnerId())) return new MemberAddition("OWNER", false);
-        // Serialize add-only operations with role changes. The insert never overwrites an existing role.
-        if (projects.lock(projectId) == null) throw new ApiException(404, "项目不存在");
+        // The project lock serializes add-only operations with role changes.
         String role = projectMembers.lockRole(projectId, accountId);
         if (role != null) return new MemberAddition(role, false);
         projectMembers.addIfAbsent(projectId, accountId);
         return new MemberAddition("MEMBER", true);
     }
 
+    public TeamMember requireActiveMembership(TeamMember actor, boolean ownerRequired) {
+        return requireActiveTeamActor(actor, null, ownerRequired);
+    }
+
+    private TeamMember requireActiveTeamActor(TeamMember actor, Long projectId, boolean ownerRequired) {
+        // Shared team/member locks fence ownership transfers without blocking concurrent project creation.
+        if (db.queryForList("SELECT id FROM team WHERE id=? FOR SHARE", Long.class, actor.getTeamId()).isEmpty()) {
+            throw new ApiException(404, "团队不存在");
+        }
+        if (projectId != null && db.queryForList("SELECT id FROM project WHERE id=? AND team_id=? FOR UPDATE",
+                Long.class, projectId, actor.getTeamId()).isEmpty()) {
+            throw new ApiException(404, "项目不存在");
+        }
+        TeamMember active = teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getId, actor.getId()).eq(TeamMember::getTeamId, actor.getTeamId())
+                .eq(TeamMember::getAccountId, actor.getAccountId()).last("FOR SHARE"));
+        if (active == null) throw new ApiException(403, "团队成员身份已变化，请刷新");
+        if (ownerRequired && !TeamMember.CREATOR.equals(active.getRole())) {
+            throw new ApiException(403, "只有团队负责人可以执行此操作");
+        }
+        return active;
+    }
+
     private void requireTeamMember(Long teamId, Long accountId) {
         if (teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>()
-                .eq(TeamMember::getTeamId, teamId).eq(TeamMember::getAccountId, accountId)) == null) {
+                .eq(TeamMember::getTeamId, teamId).eq(TeamMember::getAccountId, accountId)
+                .last("FOR SHARE")) == null) {
             throw new ApiException(400, "成员必须属于该团队");
         }
     }
@@ -212,7 +251,9 @@ public class ProjectService {
 
     public void requireAssignable(Long projectId, Long accountId, Long teamId) {
         Project p = requireInTeam(projectId, teamId);
-        TeamMember target = teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>().eq(TeamMember::getTeamId, teamId).eq(TeamMember::getAccountId, accountId));
+        TeamMember target = teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getTeamId, teamId).eq(TeamMember::getAccountId, accountId)
+                .last("FOR SHARE"));
         if (target == null) throw new ApiException(400, "负责人必须是团队成员");
         if ("PRIVATE".equals(p.getVisibility()) && !accountId.equals(p.getOwnerId()) && projectMembers.role(projectId, accountId) == null) throw new ApiException(400, "负责人必须有权访问该私有项目");
         if ("VIEWER".equals(projectMembers.role(projectId, accountId))) throw new ApiException(400, "只读成员不能被分配任务");
@@ -268,14 +309,13 @@ public class ProjectService {
     }
 
     private void lockWritableProject(Long projectId, TeamMember creator) {
-        requireWritable(projectId, creator);
-        if (projects.lock(projectId) == null) {
-            throw new ApiException(404, "项目不存在");
-        }
+        TeamMember active = requireActiveTeamActor(creator, projectId, true);
+        requireWritable(projectId, active);
     }
 
     @Transactional
     public StageView updateStage(TeamMember creator, Long stageId, String name, Integer sortOrder) {
+        creator = requireActiveMembership(creator, true);
         Stage stage = lockStage(stageId);
         requireWritable(stage.getProjectId(), creator);
         if (name == null && sortOrder == null) {
@@ -296,6 +336,7 @@ public class ProjectService {
 
     @Transactional
     public void deleteStage(TeamMember creator, Long stageId) {
+        creator = requireActiveMembership(creator, true);
         Stage stage = lockStage(stageId);
         requireInTeam(stage.getProjectId(), creator.getTeamId());
         requireWritable(stage.getProjectId(), creator);

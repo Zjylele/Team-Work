@@ -3,7 +3,6 @@ package com.teamwork.backend.agent;
 import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.common.CurrentAccount;
 import com.teamwork.backend.team.TeamMember;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,7 +22,8 @@ class ModelSettings {
     private final CurrentAccount current;
     private final ModelCredentials credentials;
     private final ModelTransport transport;
-    private final Policy defaults;
+    private final Policy legacyDefaults;
+    private static final Policy SAFE_DEFAULTS = new Policy(true, false, false);
     private final ModelTarget legacy;
 
     ModelSettings(JdbcTemplate db, CurrentAccount current, ModelCredentials credentials, ModelTransport transport,
@@ -36,7 +36,7 @@ class ModelSettings {
         this.current = current;
         this.credentials = credentials;
         this.transport = transport;
-        defaults = new Policy(true, approved, approved && external);
+        legacyDefaults = new Policy(true, approved, approved && external);
         legacy = endpoint.isBlank() || model.isBlank() || apiKey.isBlank() ? null
                 : new ModelTarget("OPENAI", endpoint.strip(), model.strip(), apiKey.strip(), 20);
     }
@@ -44,39 +44,82 @@ class ModelSettings {
     record Status(boolean admin, boolean enabled, boolean available) {}
 
     Status status() {
-        var member = current.requireMember();
-        return new Status(TeamMember.CREATOR.equals(member.getRole()), enabled(), resolve("COMMAND") != null);
+        var member = actor(false);
+        var team = configuration(member.getTeamId());
+        return new Status(TeamMember.CREATOR.equals(member.getRole()), team.policy().enabled(),
+                resolve(member.getTeamId(), "COMMAND", team) != null);
     }
 
-    boolean enabled() {
-        return policy(current.requireMember().getTeamId()).enabled();
+    boolean enabled() { return currentPolicy().enabled(); }
+
+    boolean draftApproved() { return currentPolicy().draftApproved(); }
+
+    Policy currentPolicy() { return configuration(actor(false).getTeamId()).policy(); }
+
+    TeamMember actor(boolean owner) {
+        var origin = AgentMembershipScope.boundOrNull();
+        if (origin == null) return owner ? current.requireCreator() : current.requireMember();
+        if (origin.accountId() != current.requireAccount().getId()) throw AgentMembershipScope.changed();
+        // An exact JDBC load does not inherit any earlier MyBatis read cached in the transaction.
+        var member = db.query("""
+                SELECT id,team_id,account_id,role FROM team_member WHERE id=? AND team_id=? AND account_id=?
+                """, ModelSettings::readMember, origin.membershipId(), origin.teamId(), origin.accountId())
+                .stream().findFirst().orElseThrow(AgentMembershipScope::changed);
+        if (owner && !TeamMember.CREATOR.equals(member.getRole()))
+            throw new ApiException(403, "只有创建者可以执行该操作");
+        return member;
     }
 
-    boolean draftApproved() {
-        return policy(current.requireMember().getTeamId()).draftApproved();
+    private static TeamMember readMember(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        var member = new TeamMember();
+        member.setId(rs.getLong(1));
+        member.setTeamId(rs.getLong(2));
+        member.setAccountId(rs.getLong(3));
+        member.setRole(rs.getString(4));
+        return member;
     }
 
-    Policy currentPolicy() { return policy(current.requireMember().getTeamId()); }
+    // Use the lifecycle's account -> team -> membership order. Shared locks keep the
+    // membership alive during writes without serializing unrelated requests or network I/O.
+    TeamMember lockActor(TeamMember expected, boolean owner) {
+        return lockActor(expected, owner, false);
+    }
 
-    // Read consent and destination from the same committed snapshot, then release the
-    // transaction before opening a network connection.
+    private TeamMember lockActor(TeamMember expected, boolean owner, boolean teamWrite) {
+        AgentMembershipScope scope = AgentMembershipScope.capture(expected);
+        var origin = AgentMembershipScope.boundOrNull();
+        if (origin != null) origin.requireSame(expected);
+        db.queryForObject("SELECT id FROM account WHERE id=? FOR SHARE", Long.class, scope.accountId());
+        Long teamOwner = db.queryForObject("SELECT owner_id FROM team WHERE id=?"
+                + (teamWrite ? " FOR UPDATE" : " FOR SHARE"), Long.class, scope.teamId());
+        TeamMember locked = db.query("""
+                SELECT id,team_id,account_id,role FROM team_member
+                WHERE id=? AND team_id=? AND account_id=? FOR SHARE
+                """, ModelSettings::readMember, scope.membershipId(), scope.teamId(), scope.accountId()).stream().findFirst()
+                .orElseThrow(AgentMembershipScope::changed);
+        if (owner && (!TeamMember.CREATOR.equals(locked.getRole()) || !teamOwner.equals(locked.getAccountId())))
+            throw new ApiException(403, "只有创建者可以执行该操作");
+        return locked;
+    }
+
+    // Read consent and destination from the same committed snapshot. Network I/O never
+    // runs under the transaction, and the originally captured scope is never replaced.
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public ModelTarget forCall(String scene) {
-        long team = current.requireMember().getTeamId();
-        Policy rules = policy(team);
-        if (!rules.enabled() || ("DOCUMENT".equals(scene) && (!rules.draftApproved() || !rules.draftExternal())))
-            return null;
-        return resolve(team,scene);
+        long teamId = actor("DOCUMENT".equals(scene)).getTeamId();
+        TeamConfiguration team = configuration(teamId);
+        Policy rules = team.policy();
+        if ("DOCUMENT".equals(scene) && (!rules.draftApproved() || !rules.draftExternal())) return null;
+        return resolve(teamId, scene, team);
     }
 
     ModelTarget resolve(String scene) {
-        return resolve(current.requireMember().getTeamId(), scene);
+        long team = actor(false).getTeamId();
+        return resolve(team, scene, configuration(team));
     }
 
-    private ModelTarget resolve(long teamId, String scene) {
-        if (!policy(teamId).enabled()) {
-            return null;
-        }
+    private ModelTarget resolve(long teamId, String scene, TeamConfiguration team) {
+        if (!team.policy().enabled()) return null;
         var rows = db.query("""
                 SELECT p.*, b.model AS bound_model FROM agent_model_binding b
                 JOIN agent_model_provider p ON p.team_id=b.team_id AND p.id=b.provider_id
@@ -84,7 +127,7 @@ class ModelSettings {
                 ORDER BY CASE WHEN b.scene=? THEN 0 ELSE 1 END LIMIT 1
                 """, (rs, row) -> new Resolved(readProvider(rs), rs.getString("bound_model")), teamId, scene, scene);
         if (rows.isEmpty()) {
-            return legacy;
+            return team.legacy() ? legacy : null;
         }
         Resolved selected = rows.getFirst();
         if (!selected.provider().view().enabled()) {
@@ -98,19 +141,21 @@ class ModelSettings {
     }
 
     void recordCall(String scene, String model, boolean success, long latencyMs) {
-        TeamMember member = current.requireMember();
+        AgentMembershipScope origin = AgentMembershipScope.boundOrNull();
+        if (origin == null) origin = AgentMembershipScope.capture(current.requireMember());
         db.update("""
                 INSERT INTO agent_model_call(team_id,account_id,scene,model,success,latency_ms)
                 VALUES (?,?,?,?,?,?)
-                """, member.getTeamId(), member.getAccountId(), scene, model, success, latencyMs);
+                """, origin.teamId(), origin.accountId(), scene, model, success, latencyMs);
     }
 
     @Transactional(readOnly = true)
     Snapshot snapshot() {
-        TeamMember member = current.requireMember();
+        TeamMember member = actor(false);
         boolean admin = TeamMember.CREATOR.equals(member.getRole());
         long teamId = member.getTeamId();
-        Policy policy = policy(teamId);
+        TeamConfiguration team = configuration(teamId);
+        Policy policy = team.policy();
         List<Provider> providers = admin ? db.query("""
                 SELECT * FROM agent_model_provider WHERE team_id=? ORDER BY id
                 """, (rs, row) -> readProvider(rs).view(), teamId) : List.of();
@@ -126,13 +171,13 @@ class ModelSettings {
                 SELECT scene,model,success,latency_ms,created_at FROM agent_model_call
                 """ + callFilter + " ORDER BY id DESC LIMIT 50", (rs, row) -> new Call(rs.getString(1),
                 rs.getString(2), rs.getBoolean(3), rs.getLong(4), rs.getObject(5, LocalDateTime.class)), args);
-        boolean available = resolve(teamId, "COMMAND") != null;
-        boolean documentAvailable = resolve(teamId, "DOCUMENT") != null;
-        return new Snapshot(admin, policy.enabled(), available, documentAvailable, admin && credentials.ready(), admin && legacy != null,
+        boolean available = resolve(teamId, "COMMAND", team) != null;
+        boolean documentAvailable = resolve(teamId, "DOCUMENT", team) != null;
+        return new Snapshot(admin, policy.enabled(), available, documentAvailable, admin && credentials.ready(), admin && team.legacy() && legacy != null,
                 policy.draftApproved(), policy.draftExternal(), providers, bindings, calls);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void update(Update request) {
         long teamId = lockTeam();
         if (request.enabled() == null || request.draftApproved() == null || request.draftExternal() == null
@@ -165,7 +210,7 @@ class ModelSettings {
                 """, teamId, scene, binding.providerId(), binding.model().strip()));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void save(ProviderInput input) {
         long teamId = lockTeam();
         Candidate candidate = candidate(teamId, input, true);
@@ -202,7 +247,7 @@ class ModelSettings {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(long providerId) {
         long teamId = lockTeam();
         provider(teamId, providerId);
@@ -214,12 +259,24 @@ class ModelSettings {
     }
 
     List<String> models(ProviderInput input) {
-        ModelTarget target = candidate(current.requireCreator().getTeamId(), input, false).target();
-        return transport.models(target);
+        var origin = AgentMembershipScope.capture(actor(true));
+        return origin.call(() -> {
+            ModelTarget target = candidate(origin.teamId(), input, false).target();
+            actor(true);
+            return transport.models(target);
+        });
     }
 
     TestResult test(ProviderInput input) {
-        ModelTarget target = candidate(current.requireCreator().getTeamId(), input, true).target();
+        var origin = AgentMembershipScope.capture(actor(true));
+        return origin.call(() -> {
+            ModelTarget target = candidate(origin.teamId(), input, true).target();
+            actor(true);
+            return testTarget(target);
+        });
+    }
+
+    private TestResult testTarget(ModelTarget target) {
         long start = System.nanoTime();
         boolean success = false;
         try {
@@ -272,15 +329,19 @@ class ModelSettings {
     }
 
     private long lockTeam() {
-        long teamId = current.requireCreator().getTeamId();
-        db.queryForObject("SELECT id FROM team WHERE id=? FOR UPDATE", Long.class, teamId);
-        return teamId;
+        return lockActor(actor(true), true, true).getTeamId();
     }
 
-    private Policy policy(long teamId) {
-        return db.query("SELECT enabled,draft_approved,draft_external FROM agent_model_settings WHERE team_id=?",
-                (rs, row) -> new Policy(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3)), teamId)
-                .stream().findFirst().orElse(defaults);
+    private TeamConfiguration configuration(long teamId) {
+        return db.query("""
+                SELECT t.legacy_agent_defaults, s.enabled, s.draft_approved, s.draft_external
+                FROM team t LEFT JOIN agent_model_settings s ON s.team_id=t.id WHERE t.id=?
+                """, (rs, row) -> {
+            boolean inherit = rs.getBoolean(1);
+            Policy policy = rs.getObject(2) == null ? (inherit ? legacyDefaults : SAFE_DEFAULTS)
+                    : new Policy(rs.getBoolean(2), rs.getBoolean(3), rs.getBoolean(4));
+            return new TeamConfiguration(inherit, policy);
+        }, teamId).stream().findFirst().orElseThrow(AgentMembershipScope::changed);
     }
 
     private StoredProvider provider(long teamId, long providerId) {
@@ -326,6 +387,7 @@ class ModelSettings {
     record Call(String scene, String model, boolean success, long latencyMs, LocalDateTime createdAt) {}
     record TestResult(long latencyMs, String message) {}
     record Policy(boolean enabled, boolean draftApproved, boolean draftExternal) {}
+    private record TeamConfiguration(boolean legacy, Policy policy) {}
     private record Candidate(String name, boolean enabled, ModelTarget target, String encryptedKey) {}
     private record Resolved(StoredProvider provider, String model) {}
     private record StoredProvider(Provider view, String encryptedKey) {

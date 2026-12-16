@@ -296,7 +296,7 @@ function isLocalLink(to: string) {
       <strong>{{ access.enabled ? '尚未配置可用的对话模型' : '团队智能体已暂停' }}</strong>
       <p v-if="access.enabled">仍可手动填写组合操作。文档立项支持本地规则提取。</p>
       <RouterLink v-if="access.admin" :to="{ name: 'agent-settings' }">{{ access.enabled ? '配置模型' : '管理团队启停' }}</RouterLink>
-      <span v-else>请联系团队创建者。</span>
+      <span v-else>请联系队长。</span>
       <button type="button" class="small-button" @click="refreshAccess">刷新状态</button>
     </div>
     <div ref="transcript" class="agent-transcript" aria-live="polite" aria-relevant="additions text">

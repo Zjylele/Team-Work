@@ -29,8 +29,8 @@ class MySqlIsolationTest {
                     VALUES ('seedowner', 'synthetic', 'Owner', NOW(3))
                     """);
             existing.update("""
-                    INSERT INTO team (name, invite_code, created_by, created_at)
-                    SELECT 'Existing team', 'A1234', id, NOW(3) FROM account WHERE username = 'seedowner'
+                    INSERT INTO team (name, invite_code, created_by, owner_id, created_at)
+                    SELECT 'Existing team', 'A1234', id, id, NOW(3) FROM account WHERE username = 'seedowner'
                     """);
 
             String url = fixture.getEnvironment().getRequiredProperty("spring.datasource.url");

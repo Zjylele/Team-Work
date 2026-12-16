@@ -200,7 +200,7 @@ async function removeTask() {
 
     <el-button v-if="session.isCreator" type="danger" plain :loading="deleting" @click="removeTask">删除任务</el-button>
     <el-card v-if="session.isCreator" shadow="never" class="block">
-      <h2>创建者维护</h2>
+      <h2>队长维护</h2>
       <el-form label-position="top">
         <el-form-item label="标题">
           <el-input v-model="title" />

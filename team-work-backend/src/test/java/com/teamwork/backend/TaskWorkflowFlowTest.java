@@ -88,6 +88,33 @@ class TaskWorkflowFlowTest {
     }
 
     @Test
+    void completedTaskKeepsHistoryAfterLeaveButRequiresAnActiveAssigneeToReopen() throws Exception {
+        var owner = register("historyowner");
+        var member = register("historymember");
+        String invite = id(postJson(owner, "/api/team", "{\"name\":\"History team\"}"), "$.inviteCode");
+        postJson(member, "/api/team/join", "{\"code\":\"" + invite + "\"}").andExpect(status().isOk());
+        String assigneeId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"History project\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Delivery\"}"), "$.id");
+        String task = "/api/tasks/" + id(postJson(owner, project + "/tasks", """
+                {"title":"Completed task","stageId":%s,"assigneeId":%s}
+                """.formatted(stage, assigneeId)), "$.id");
+        postJson(member, task + "/start", "{}").andExpect(status().isOk());
+        postJson(member, task + "/complete", "{}").andExpect(status().isOk());
+        mvc.perform(post("/api/team/leave").session(member).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(put(task + "/status").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"TODO\"}")).andExpect(status().isConflict());
+        mvc.perform(get(task).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DONE")).andExpect(jsonPath("$.assigneeId").value(Long.valueOf(assigneeId)));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(task).session(owner).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"assigneeId\":" + ownerId + "}"))
+                .andExpect(status().isOk());
+        mvc.perform(put(task + "/status").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"TODO\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("TODO"));
+    }
+
+    @Test
     void ownerCanRecoverPendingApprovalAfterReviewerBecomesReadOnly() throws Exception {
         var owner = register("recoveryowner");
         var reviewer = register("recoveryreviewer");

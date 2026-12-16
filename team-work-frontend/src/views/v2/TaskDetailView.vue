@@ -210,7 +210,7 @@ async function removeTask() {
     <div class="detail-layout">
     <div class="detail-main">
     <el-card v-if="session.isCreator" shadow="never" class="v2-card block">
-      <h2 class="section">基础设置 <small>创建者维护</small></h2>
+      <h2 class="section">基础设置 <small>队长维护</small></h2>
       <el-form label-position="top" class="settings-form">
         <el-form-item label="任务标题" class="full-width">
           <el-input v-model="title" />
