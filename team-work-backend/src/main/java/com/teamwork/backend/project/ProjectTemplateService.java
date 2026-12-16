@@ -29,8 +29,7 @@ public class ProjectTemplateService {
             throw new ApiException(400, "无效的项目模板");
         }
         jdbc.update("update project set template_id = ?, template_version = 1 where id = ?", templateId, projectId);
-        List<String> stages = templateId == 1 ? List.of("待办", "进行中", "已完成")
-                : List.of("需求分析", "开发", "验证", "交付");
+        List<String> stages = stages(templateId);
         jdbc.update("delete from stage where project_id = ?", projectId);
         for (int i = 0; i < stages.size(); i++) {
             jdbc.update("insert into stage (project_id, name, sort_order) values (?, ?, ?)", projectId, stages.get(i), i + 1);
@@ -46,6 +45,11 @@ public class ProjectTemplateService {
                     values (?, '交付版本', 'TEXT', '[]', false, true, 1)
                     """, projectId);
         }
+    }
+
+    public List<String> stages(long templateId) {
+        return templateId == 1 ? List.of("待办", "进行中", "已完成")
+                : List.of("需求分析", "开发", "验证", "交付");
     }
 
     public record Template(long id, String name, String description) {}

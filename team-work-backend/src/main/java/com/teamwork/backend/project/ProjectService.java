@@ -79,6 +79,8 @@ public class ProjectService {
 
     @Transactional
     public ProjectView create(TeamMember creator, String name, Long templateId, String visibility, Brief brief) {
+        if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建项目");
+        if (name == null || name.isBlank() || name.length() > 64) throw new ApiException(400, "请填写 64 字符以内的项目名称");
         if (!"PRIVATE".equals(visibility) && !"SHARED".equals(visibility)) throw new ApiException(400, "visibility 只能是 PRIVATE 或 SHARED");
         Project project = new Project();
         project.setTeamId(creator.getTeamId());
@@ -89,10 +91,32 @@ public class ProjectService {
         projects.insert(project);
         if (templateId != null) templates.applyTemplate(project.getId(), templateId);
         if (brief != null) {
-            ProjectPage page = new ProjectPage();
-            page.setProjectId(project.getId());
-            page.setTitle("立项说明");
-            page.setContent("""
+            createPage(creator, project.getId(), "立项说明", brief.content());
+        }
+        return ProjectView.from(project);
+    }
+
+    public ProjectPage createPage(TeamMember creator, long projectId, String title, String content) {
+        if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建文档");
+        requireWritable(projectId, creator);
+        if (title == null || title.isBlank() || title.length() > 120 || content == null || content.length() > 16000) {
+            throw new ApiException(400, "文档标题最长 120 字符，正文最长 16000 字符");
+        }
+        ProjectPage page = new ProjectPage();
+        page.setProjectId(projectId);
+        page.setTitle(title.strip());
+        page.setContent(content);
+        pages.insert(page);
+        return page;
+    }
+
+    public record Brief(
+            @NotBlank(message = "请填写项目目标") @Size(max = 1000) String goal,
+            @NotBlank(message = "请填写本期交付物") @Size(max = 1000) String deliverable,
+            @NotBlank(message = "请填写验收条件") @Size(max = 1000) String acceptance
+    ) {
+        public String content() {
+            return """
                     项目目标
                     %s
 
@@ -100,17 +124,9 @@ public class ProjectService {
                     %s
 
                     验收条件
-                    %s""".formatted(brief.goal().strip(), brief.deliverable().strip(), brief.acceptance().strip()));
-            pages.insert(page);
+                    %s""".formatted(goal.strip(), deliverable.strip(), acceptance.strip());
         }
-        return ProjectView.from(project);
     }
-
-    public record Brief(
-            @NotBlank(message = "请填写项目目标") @Size(max = 1000) String goal,
-            @NotBlank(message = "请填写本期交付物") @Size(max = 1000) String deliverable,
-            @NotBlank(message = "请填写验收条件") @Size(max = 1000) String acceptance
-    ) {}
 
     public Project requireInTeam(Long projectId, Long teamId) {
         Project project = projects.selectById(projectId);
@@ -137,13 +153,43 @@ public class ProjectService {
 
     @Transactional
     public void setMemberRole(TeamMember actor, Long projectId, Long accountId, String role) {
-        Project p = requireInTeam(projectId, actor.getTeamId());
-        if (!actor.getAccountId().equals(p.getOwnerId())) throw new ApiException(403, "仅项目所有者可管理项目成员");
+        Project p = requireMemberManager(actor, projectId);
         if (accountId.equals(p.getOwnerId())) throw new ApiException(400, "不能修改项目所有者角色");
         if (!List.of("ADMIN", "MEMBER", "VIEWER").contains(role)) throw new ApiException(400, "无效的项目角色");
-        if (teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>().eq(TeamMember::getTeamId, p.getTeamId()).eq(TeamMember::getAccountId, accountId)) == null) throw new ApiException(400, "成员必须属于该团队");
+        requireTeamMember(p.getTeamId(), accountId);
+        if (projects.lock(projectId) == null) throw new ApiException(404, "项目不存在");
         projectMembers.put(projectId, accountId, role);
     }
+
+    public Project requireMemberManager(TeamMember actor, Long projectId) {
+        Project project = requireInTeam(projectId, actor.getTeamId());
+        if (!actor.getAccountId().equals(project.getOwnerId())) {
+            throw new ApiException(403, "仅项目所有者可管理项目成员");
+        }
+        return project;
+    }
+
+    @Transactional
+    public MemberAddition addMemberIfAbsent(TeamMember actor, Long projectId, Long accountId) {
+        Project project = requireMemberManager(actor, projectId);
+        requireTeamMember(project.getTeamId(), accountId);
+        if (accountId.equals(project.getOwnerId())) return new MemberAddition("OWNER", false);
+        // Serialize add-only operations with role changes. The insert never overwrites an existing role.
+        if (projects.lock(projectId) == null) throw new ApiException(404, "项目不存在");
+        String role = projectMembers.lockRole(projectId, accountId);
+        if (role != null) return new MemberAddition(role, false);
+        projectMembers.addIfAbsent(projectId, accountId);
+        return new MemberAddition("MEMBER", true);
+    }
+
+    private void requireTeamMember(Long teamId, Long accountId) {
+        if (teamMembers.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getTeamId, teamId).eq(TeamMember::getAccountId, accountId)) == null) {
+            throw new ApiException(400, "成员必须属于该团队");
+        }
+    }
+
+    public record MemberAddition(String role, boolean added) {}
 
     public List<ProjectMemberMapper.Member> members(TeamMember actor, long projectId) {
         requireAccessible(projectId, actor);
