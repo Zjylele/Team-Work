@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Bottom, Calendar, Delete, Grid, Operation, Plus, Setting, Tickets, Top, TrendCharts, User } from '@element-plus/icons-vue'
@@ -625,9 +625,12 @@ async function createTask() {
 
 watch(projectId, () => void load(true), { immediate: true })
 const teamToday = ref<string>()
+const refreshFromAssistant = () => void load()
 onMounted(() => {
+  window.addEventListener('teamwork:agent-executed', refreshFromAssistant)
   void getCalendarContext().then(context => { teamToday.value = context.today }).catch(() => { teamToday.value = undefined })
 })
+onBeforeUnmount(() => window.removeEventListener('teamwork:agent-executed', refreshFromAssistant))
 const deleting = ref(false)
 
 async function removeProject() {
@@ -690,6 +693,8 @@ async function removeProject() {
       <button v-for="view in [{ key: 'stage', label: '阶段看板' }, { key: 'board', label: '状态看板' }, { key: 'list', label: '列表' }] as const"
         :key="view.key" type="button" :aria-pressed="mode === view.key" @click="mode = view.key">{{ view.label }}</button>
       <router-link :to="{ name: 'project-timeline', params: { projectId } }">时间线与里程碑</router-link>
+      <router-link :to="{ name: 'project-planning', params: { projectId } }">项目计划</router-link>
+      <router-link :to="{ name: 'project-pages', params: { projectId } }">项目文档</router-link>
       <el-dropdown trigger="click" @command="router.push({ name: $event, params: { projectId } })">
         <el-button>更多</el-button>
         <template #dropdown>

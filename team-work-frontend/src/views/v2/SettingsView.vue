@@ -55,6 +55,7 @@ async function logout() {
         <h1 class="v2-title">个人设置</h1>
         <p class="v2-subtitle">账号、外观与团队邀请</p>
       </div>
+      <RouterLink class="agent-settings-link" :to="{ name: 'agent-settings' }">团队智能体</RouterLink>
     </header>
 
     <el-card shadow="never" class="v2-card block">
@@ -98,6 +99,7 @@ async function logout() {
 </template>
 
 <style scoped>
+.agent-settings-link { padding: 7px 10px; color: var(--color-primary-text); background: var(--color-muted); border-radius: 8px; font-weight: 650; text-decoration: none; }
 .section {
   margin: 0 0 12px;
   font-size: 15px;

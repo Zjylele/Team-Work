@@ -50,6 +50,7 @@ async function logout() {
 <template>
   <div>
     <h1>个人设置</h1>
+    <RouterLink :to="{ name: 'agent-settings' }">模型与智能体配置</RouterLink>
     <el-card shadow="never" class="block">
       <h2>显示名</h2>
       <el-input v-model="displayName" style="max-width: 320px" />

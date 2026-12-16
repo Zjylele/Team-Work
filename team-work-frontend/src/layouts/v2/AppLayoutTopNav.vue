@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LayoutToggle from '../../components/v2/LayoutToggle.vue'
+import AgentWorkspace from '../../components/AgentWorkspace.vue'
 import { useLayoutSession } from './useLayoutSession'
 
 const { session, active, items, logout, go } = useLayoutSession()
@@ -34,7 +35,7 @@ const { session, active, items, logout, go } = useLayoutSession()
       </div>
     </header>
     <main class="main">
-      <router-view />
+      <AgentWorkspace><router-view /></AgentWorkspace>
     </main>
   </div>
 </template>
@@ -123,7 +124,7 @@ const { session, active, items, logout, go } = useLayoutSession()
 }
 .main {
   flex: 1;
-  padding: var(--space-page) clamp(16px, 3vw, 32px);
+  --workspace-padding: var(--space-page) clamp(16px, 3vw, 32px);
 }
 @media (max-width: 640px) {
   .nav {

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Grid, Menu, Bell, SwitchButton } from '@element-plus/icons-vue'
 import LayoutToggle from '../../components/v2/LayoutToggle.vue'
+import AgentWorkspace from '../../components/AgentWorkspace.vue'
 import { useUiStore } from '../../stores/ui'
 import { useLayoutSession } from './useLayoutSession'
 
@@ -53,7 +54,7 @@ function navigate(path: string) {
           </RouterLink>
         </div>
       </header>
-      <main class="main"><router-view /></main>
+      <main class="main"><AgentWorkspace><router-view /></AgentWorkspace></main>
     </div>
   </div>
 </template>
@@ -86,11 +87,11 @@ function navigate(path: string) {
 .toolbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .icon-button { display: grid; place-items: center; width: 32px; height: 32px; background: transparent; border: 0; text-decoration: none; cursor: pointer; }
 .avatar { width: 30px; height: 30px; background: var(--color-muted); color: var(--color-primary-text); border-radius: 50%; text-decoration: none; font-size: 11px; font-weight: 650; }
-.main { min-width: 0; padding: var(--space-page); }
+.main { min-width: 0; --workspace-padding: var(--space-page); --assistant-top: 53px; }
 .menu-button, .backdrop { display: none; }
 @media (max-width: 900px) {
   .shell { display: block; }
-  .main { padding: 12px; }
+  .main { --workspace-padding: 12px; }
   .toolbar { padding: 0 12px; }
   .menu-button { display: grid; }
   .side { position: fixed; inset: 0 auto 0 0; width: min(220px, 85vw); visibility: hidden; transform: translateX(-100%); }

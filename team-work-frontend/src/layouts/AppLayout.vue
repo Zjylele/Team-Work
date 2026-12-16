@@ -2,6 +2,7 @@
 import { useRouter } from 'vue-router'
 import { APP_NAV_ITEMS, useAppNavActive } from '../composables/useAppNav'
 import { useSessionStore } from '../stores/session'
+import AgentWorkspace from '../components/AgentWorkspace.vue'
 
 const session = useSessionStore()
 const router = useRouter()
@@ -42,7 +43,7 @@ async function logout() {
       </div>
     </aside>
     <main class="main">
-      <router-view />
+      <AgentWorkspace><router-view /></AgentWorkspace>
     </main>
   </div>
 </template>
@@ -116,6 +117,6 @@ async function logout() {
 .main {
   flex: 1;
   min-width: 0;
-  padding: 24px 28px;
+  --workspace-padding: 24px 28px;
 }
 </style>
