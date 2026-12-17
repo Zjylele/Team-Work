@@ -106,7 +106,7 @@ public class TaskService {
         task.setStatus(TaskItem.TODO);
         task.setPriority("NONE");
         applyPlanning(task, priority, dueDate, startDate);
-        task.setCreatedAt(LocalDateTime.now());
+        task.setCreatedAt(teamCalendar.now());
         tasks.insert(task);
         notifyAssignment(task, creator);
         return toView(task);
@@ -170,7 +170,9 @@ public class TaskService {
         String oldStartDate = java.util.Objects.toString(task.getStartDate(), null);
         applyPlanning(task, priority, dueDate, startDate);
         Long previousAssignee = task.getAssigneeId();
-        if (assigneeId != null) {
+        // The full settings form echoes the historical assignee, who may have left since completion.
+        boolean keepHistoricalAssignee = TaskItem.DONE.equals(task.getStatus()) && previousAssignee.equals(assigneeId);
+        if (assigneeId != null && !keepHistoricalAssignee) {
             projectService.requireAssignable(task.getProjectId(), assigneeId, actor.getTeamId());
             task.setAssigneeId(assigneeId);
         }
@@ -240,7 +242,8 @@ public class TaskService {
                     throw new ApiException(409, "请先将任务改派给当前可处理的团队成员，再重新打开");
                 }
             }
-            if (!TaskItem.TODO.equals(status) && TaskItem.TODO.equals(previousStatus)) {
+            if (TaskItem.TODO.equals(previousStatus)
+                    || (TaskItem.DONE.equals(previousStatus) && TaskItem.DOING.equals(status))) {
                 requireCompletedPredecessors(task);
             }
             var config = workflow.config(task.getProjectId());
@@ -294,8 +297,9 @@ public class TaskService {
         if (approver == null) throw new ApiException(409, "请先在项目设置中指定新的审批人");
         projectService.requireAssignable(task.getProjectId(), approver, actor.getTeamId());
         if (!approver.equals(approval.approverId())) {
-            workflow.reassign(taskId, approvalId, approver);
-            recordActivity(actor, task, "APPROVAL_REASSIGNED", approval.approverId().toString(), approver.toString());
+            long transferId = recordActivity(actor, task, "APPROVAL_REASSIGNED",
+                    approval.approverId().toString(), approver.toString());
+            workflow.reassign(taskId, approvalId, approver, transferId);
         }
         return toView(task);
     }
@@ -338,10 +342,11 @@ public class TaskService {
                 a.getBeforeValue(), a.getAfterValue(), a.getCreatedAt())).toList();
     }
 
-    private void recordActivity(TeamMember actor, TaskItem task, String action, String before, String after) {
+    private long recordActivity(TeamMember actor, TaskItem task, String action, String before, String after) {
         TaskActivity row = new TaskActivity(); row.setTaskId(task.getId()); row.setActorId(actor.getAccountId());
         row.setAction(action); row.setBeforeValue(before); row.setAfterValue(after); row.setCreatedAt(teamCalendar.now());
         activities.insert(row);
+        return row.getId();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -353,7 +358,7 @@ public class TaskService {
         comment.setTaskId(task.getId());
         comment.setAuthorId(member.getAccountId());
         comment.setContent(content);
-        comment.setCreatedAt(LocalDateTime.now());
+        comment.setCreatedAt(teamCalendar.now());
         comments.insert(comment);
         Set<Long> recipients = new LinkedHashSet<>();
         recipients.add(task.getAssigneeId());

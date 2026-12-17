@@ -1,9 +1,11 @@
 package com.teamwork.backend;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.api.function.Executable;
 import com.teamwork.backend.notice.WebhookChannel;
 import org.springframework.jdbc.core.JdbcTemplate;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -13,6 +15,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Map;
+import java.util.TimeZone;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -125,6 +135,93 @@ class ProjectResourcesFlowTest {
                 .andExpect(jsonPath("$[0].dueDate").value("2025-01-07"));
         mvc.perform(get("/api/notifications/channels").session(owner)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.webhookEnabled").value(false));
+    }
+
+    @Test
+    @ResourceLock(Resources.TIME_ZONE)
+    void taskActivityCommentsAndNotificationsUseTeamTimeOnUtcServer() throws Exception {
+        MockHttpSession lead = register("clocklead");
+        MockHttpSession member = register("clockmember");
+        String invite = id(postJson(lead, "/api/team", "{\"name\":\"Clock team\"}"), "$.inviteCode");
+        postJson(member, "/api/team/join", "{\"code\":\"%s\"}".formatted(invite)).andExpect(status().isOk());
+        String memberId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String project = "/api/projects/" + id(postJson(lead, "/api/projects", "{\"name\":\"Clock\"}"), "$.id");
+        String stage = id(postJson(lead, project + "/stages", "{\"name\":\"Dev\"}"), "$.id");
+        ZoneId teamZone = ZoneId.of(id(mvc.perform(get("/api/team/calendar-context").session(lead)), "$.zoneId"));
+
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            // Activity uses DATETIME (whole seconds), comments/notifications DATETIME(3).
+            LocalDateTime earliest = LocalDateTime.now(teamZone).minusSeconds(1);
+            String task = "/api/tasks/" + createTask(lead, project, stage, memberId, "Clock test");
+            postJson(member, task + "/start", "{}").andExpect(status().isOk());
+            postJson(member, task + "/comments", "{\"content\":\"Started\"}").andExpect(status().isOk());
+
+            String created = id(mvc.perform(get(task).session(lead)), "$.createdAt");
+            String activity = id(mvc.perform(get(task + "/activity").session(lead)), "$[0].createdAt");
+            String comment = id(mvc.perform(get(task + "/comments").session(lead)), "$[0].createdAt");
+            ResultActions notices = mvc.perform(get("/api/notifications").session(lead))
+                    .andExpect(jsonPath("$[0].type").value("TASK_COMMENTED"))
+                    .andExpect(jsonPath("$[1].type").value("TASK_STARTED"));
+            String commented = id(notices, "$[0].createdAt");
+            String started = id(notices, "$[1].createdAt");
+            LocalDateTime latest = LocalDateTime.now(teamZone).plusSeconds(1);
+            assertAll(Map.of("task", created, "activity", activity, "comment", comment,
+                    "comment notice", commented, "start notice", started).entrySet().stream().<Executable>map(event -> () -> {
+                LocalDateTime timestamp = LocalDateTime.parse(event.getValue());
+                assertTrue(!timestamp.isBefore(earliest) && !timestamp.isAfter(latest),
+                        () -> event + " outside team time " + earliest + " – " + latest);
+            }));
+        } finally {
+            TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test
+    void capacityKeepsHistoricalWorkWithoutGivingFormerMembersCapacityOrCountingRejoinsTwice() throws Exception {
+        MockHttpSession lead = register("capacitylead");
+        MockHttpSession member = register("capacitymember");
+        String invite = id(postJson(lead, "/api/team", "{\"name\":\"Capacity team\"}"), "$.inviteCode");
+        String join = "{\"code\":\"%s\"}".formatted(invite);
+        postJson(member, "/api/team/join", join).andExpect(status().isOk());
+        String leadId = id(mvc.perform(get("/api/auth/me").session(lead)), "$.id");
+        String memberId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String project = "/api/projects/" + id(postJson(lead, "/api/projects", "{\"name\":\"Work\"}"), "$.id");
+        String stage = id(postJson(lead, project + "/stages", "{\"name\":\"Dev\"}"), "$.id");
+        String entries = "/api/tasks/" + createTask(lead, project, stage, leadId, "Build") + "/time-entries";
+        postJson(lead, entries, "{\"workDate\":\"2025-01-06\",\"minutes\":45}").andExpect(status().isCreated());
+        postJson(member, entries, "{\"workDate\":\"2025-01-06\",\"minutes\":75}").andExpect(status().isCreated());
+        postJson(member, entries, "{\"workDate\":\"2025-01-07\",\"minutes\":30}").andExpect(status().isCreated());
+        String other = "/api/projects/" + id(postJson(lead, "/api/projects", "{\"name\":\"Other\"}"), "$.id");
+        String otherStage = id(postJson(lead, other + "/stages", "{\"name\":\"Dev\"}"), "$.id");
+        String otherEntries = "/api/tasks/" + createTask(lead, other, otherStage, leadId, "Other") + "/time-entries";
+        postJson(member, otherEntries, "{\"workDate\":\"2025-01-06\",\"minutes\":90}").andExpect(status().isCreated());
+
+        String query = project + "/capacity?from=2025-01-06&to=2025-01-06";
+        mvc.perform(get(query).session(lead)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].loggedMinutes").value(75))
+                .andExpect(jsonPath("$[1].capacityMinutes").value(480));
+
+        mvc.perform(post("/api/team/leave").session(member).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get(query).session(lead)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].loggedMinutes").value(45))
+                .andExpect(jsonPath("$[0].capacityMinutes").value(480))
+                .andExpect(jsonPath("$[1].accountId").value(Integer.parseInt(memberId)))
+                .andExpect(jsonPath("$[1].loggedMinutes").value(75))
+                .andExpect(jsonPath("$[1].capacityMinutes").value(0))
+                .andExpect(jsonPath("$[1].activeContributor").value(false));
+        mvc.perform(get(project + "/capacity?from=2025-01-08&to=2025-01-08").session(lead))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+
+        postJson(member, "/api/team/join", join).andExpect(status().isOk());
+        mvc.perform(get(query).session(lead)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].loggedMinutes").value(75))
+                .andExpect(jsonPath("$[1].capacityMinutes").value(480))
+                .andExpect(jsonPath("$[1].activeContributor").value(true));
     }
 
     @Test

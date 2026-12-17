@@ -35,7 +35,8 @@ public class ProjectResourcesController {
     public record Entry(long id, long accountId, LocalDate workDate, int minutes, String note) {}
     public record PlannedMinutes(Integer plannedMinutes) {}
     public record EntryRequest(LocalDate workDate, Integer minutes, String note) {}
-    public record Capacity(long accountId, long taskCount, long loggedMinutes, long capacityMinutes, long plannedMinutes) {}
+    public record Capacity(long accountId, long taskCount, long loggedMinutes, long capacityMinutes,
+                           long plannedMinutes, boolean activeContributor) {}
     public record Baseline(long id, String name, LocalDateTime createdAt) {}
     public record BaselineRequest(String name) {}
     public record Snapshot(long taskId, String title, LocalDate startDate, LocalDate dueDate) {}
@@ -122,21 +123,39 @@ public class ProjectResourcesController {
         if (days < 0 || days > 366 || from.getYear() < 1000 || to.getYear() > 9999)
             throw new ApiException(400, "容量查询区间无效或过长");
         long minutes = from.datesUntil(to.plusDays(1)).filter(d -> d.getDayOfWeek().compareTo(DayOfWeek.FRIDAY) <= 0).count() * 480;
+        // Keep the project ledger independent of current membership. UNION collapses
+        // a returning contributor and their historical entries into one account.
         return jdbc.query("""
-                SELECT tm.account_id, COALESCE(t.task_count,0), COALESCE(e.logged,0), COALESCE(t.planned,0)
-                FROM team_member tm
-                LEFT JOIN project_member pm ON pm.project_id=? AND pm.account_id=tm.account_id
+                WITH contributors AS (
+                    SELECT tm.account_id
+                    FROM team_member tm
+                    LEFT JOIN project_member pm ON pm.project_id=? AND pm.account_id=tm.account_id
+                    WHERE tm.team_id=? AND ((?='SHARED' AND COALESCE(pm.role,'MEMBER')<>'VIEWER')
+                        OR pm.role IN ('ADMIN','MEMBER') OR tm.account_id=?)
+                ), logged AS (
+                    SELECT x.account_id, SUM(x.minutes) minutes
+                    FROM task_time_entry x JOIN task tx ON tx.id=x.task_id
+                    WHERE tx.project_id=? AND x.work_date BETWEEN ? AND ?
+                    GROUP BY x.account_id
+                ), participants AS (
+                    SELECT account_id FROM contributors UNION SELECT account_id FROM logged
+                )
+                SELECT p.account_id, COALESCE(t.task_count,0) task_count, COALESCE(e.minutes,0) logged_minutes,
+                       COALESCE(t.planned,0) planned_minutes, c.account_id IS NOT NULL active_contributor
+                FROM participants p
+                LEFT JOIN contributors c ON c.account_id=p.account_id
+                LEFT JOIN logged e ON e.account_id=p.account_id
                 LEFT JOIN (SELECT assignee_id, COUNT(*) task_count, SUM(planned_minutes) planned FROM task WHERE project_id=?
                     AND (start_date IS NOT NULL OR due_date IS NOT NULL)
                     AND COALESCE(start_date,due_date)<=? AND COALESCE(due_date,start_date)>=?
-                    GROUP BY assignee_id) t ON t.assignee_id=tm.account_id
-                LEFT JOIN (SELECT x.account_id, SUM(x.minutes) logged FROM task_time_entry x JOIN task tx ON tx.id=x.task_id
-                    WHERE tx.project_id=? AND x.work_date BETWEEN ? AND ? GROUP BY x.account_id) e ON e.account_id=tm.account_id
-                WHERE tm.team_id=? AND ((?='SHARED' AND COALESCE(pm.role,'MEMBER')<>'VIEWER')
-                    OR pm.role IN ('ADMIN','MEMBER') OR tm.account_id=? OR e.logged IS NOT NULL)
-                ORDER BY tm.account_id
-                """, (r,i) -> new Capacity(r.getLong(1), r.getLong(2), r.getLong(3), minutes, r.getLong(4)),
-                projectId, projectId, to, from, projectId, from, to, project.getTeamId(), project.getVisibility(), project.getOwnerId());
+                    GROUP BY assignee_id) t ON t.assignee_id=c.account_id
+                ORDER BY p.account_id
+                """, (r,i) -> {
+                    boolean active = r.getBoolean("active_contributor");
+                    return new Capacity(r.getLong("account_id"), r.getLong("task_count"), r.getLong("logged_minutes"),
+                            active ? minutes : 0, r.getLong("planned_minutes"), active);
+                }, projectId, project.getTeamId(), project.getVisibility(), project.getOwnerId(),
+                projectId, from, to, projectId, to, from);
     }
 
     @GetMapping("/api/projects/{projectId}/baselines")

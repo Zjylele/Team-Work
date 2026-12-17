@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.teamwork.backend.common.ApiException;
 import com.teamwork.backend.task.TaskItem;
 import com.teamwork.backend.task.TaskMapper;
+import com.teamwork.backend.team.TeamCalendar;
 import com.teamwork.backend.team.TeamMember;
 import com.teamwork.backend.team.TeamMemberMapper;
 import com.teamwork.backend.project.ProjectService;
@@ -22,14 +23,16 @@ public class NotificationService {
     private final ProjectService projects;
     private final WebhookChannel webhook;
     private final TeamMemberMapper members;
+    private final TeamCalendar teamCalendar;
 
     public NotificationService(NotificationMapper notifications, TaskMapper tasks, ProjectService projects,
-                               WebhookChannel webhook, TeamMemberMapper members) {
+                               WebhookChannel webhook, TeamMemberMapper members, TeamCalendar teamCalendar) {
         this.notifications = notifications;
         this.tasks = tasks;
         this.projects = projects;
         this.webhook = webhook;
         this.members = members;
+        this.teamCalendar = teamCalendar;
     }
 
     @Transactional
@@ -53,7 +56,7 @@ public class NotificationService {
         notification.setTaskId(taskId);
         notification.setType(type);
         notification.setReadFlag(0);
-        notification.setCreatedAt(LocalDateTime.now());
+        notification.setCreatedAt(teamCalendar.now());
         notifications.insert(notification);
         webhook.afterNotification(recipientId, recipient.getId());
     }

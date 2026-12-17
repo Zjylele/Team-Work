@@ -70,3 +70,28 @@ test('保存个人显示名后立即返回通讯录，资料和成员列表都�
   assert.equal(await page.locator('.profile-details dd').last().innerText(), '成员')
   assert.equal(await page.locator('.member').count(), 2)
 })
+
+test('#47 离队成员的登记计入实际工时，不计入当前团队饱和度', async t => {
+  const page = await teamPage(t, {
+    '/api/projects': [{ id: 7, name: '工时验证', role: 'MEMBER', visibility: 'SHARED' }],
+    '/api/projects/7/workflow': { approverId: null, assignmentReminder: true, statusReminder: true, dueReminder: false },
+    '/api/projects/7/members': [{ accountId: 2, displayName: '同事', role: 'OWNER' }],
+    '/api/projects/7/baselines': [],
+    '/api/projects/7/capacity': [
+      { accountId: 1, activeContributor: true, taskCount: 0, plannedMinutes: 0, loggedMinutes: 45, capacityMinutes: 960 },
+      { accountId: 2, activeContributor: true, taskCount: 0, plannedMinutes: 0, loggedMinutes: 0, capacityMinutes: 960 },
+      { accountId: 3, activeContributor: false, taskCount: 0, plannedMinutes: 0, loggedMinutes: 75, capacityMinutes: 0 },
+    ],
+  })
+  await page.goto('/projects/7/operations')
+  await page.getByPlaceholder('开始日期').fill('2025-01-06')
+  const end = page.getByPlaceholder('结束日期')
+  await end.fill('2025-01-07')
+  await end.press('Enter')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  const stats = page.locator('.capacity-stats .pw-stat')
+  assert.equal(await stats.filter({ hasText: '实际工时' }).locator('strong').innerText(), '2 h')
+  assert.equal(await stats.filter({ hasText: '团队饱和度' }).locator('strong').innerText(), '2%')
+  const history = page.locator('.capacity-panel tr').filter({ hasText: '仅计历史工时' })
+  await history.getByText('1.25 h / 0 h', { exact: true }).waitFor()
+})

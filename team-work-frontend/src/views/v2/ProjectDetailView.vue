@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Bottom, Calendar, Delete, Grid, Operation, Plus, Setting, Tickets, Top, TrendCharts, User } from '@element-plus/icons-vue'
 import { projectApi, taskApi } from '../../api/client'
-import { ApiError } from '../../api/http'
+import { ApiError, get } from '../../api/http'
 import type { ProjectField, ProjectMember, Stage, Task } from '../../api/types'
 import { useSessionStore } from '../../stores/session'
 import { STATUS_OPTIONS, statusLabel, statusType } from '../../utils/status'
@@ -98,6 +98,21 @@ function dropTask(event: DragEvent, target: number | TaskStatus) {
   draggedTask.value = undefined
 }
 
+// Only a confirmed null approver permits creating a task directly in Done.
+const approverId = ref<number | null>()
+const doneCreationHint = computed(() => {
+  if (approverId.value === null) return ''
+  if (approverId.value === undefined) return '暂时无法读取审批配置，请刷新后重试。'
+  return '请从其他列创建任务并提交验收，审批通过后自动进入已完成。'
+})
+async function readApprover(id: number) {
+  try {
+    return (await get<{ approverId: number | null }>(`/api/projects/${id}/workflow`)).approverId
+  } catch {
+    return undefined
+  }
+}
+
 const newTaskStatus = ref<TaskStatus>('TODO')
 const creatingTask = ref(false)
 const stayOnBoard = ref(false)
@@ -155,7 +170,26 @@ const assignableMembers = computed(() => session.members.filter(person => {
   const role = projectMembers.value.find(member => member.accountId === person.id)?.role
   return role !== 'VIEWER' && (project.value.visibility !== 'PRIVATE' || role || person.id === session.account?.id)
 }))
-const assignees = computed(() => new Map(tasks.value.map(task => [task.assigneeId, task.assigneeName || String(task.assigneeId)])))
+const memberNames = computed(() => new Map(session.members.map(person => [person.id, person.displayName])))
+function hasLeftTeam(id: number) {
+  return session.membersFromApi && !memberNames.value.has(id)
+}
+const assignees = computed(() => {
+  // Saved filters outlive assignments. Keep historical task owners selectable.
+  const names = new Map(tasks.value.map(task => [task.assigneeId, task.assigneeName]))
+  const selected = assigneeFilter.value
+  if (selected !== undefined && !names.has(selected)) names.set(selected, memberNames.value.get(selected) ?? '')
+  for (const [id, name] of names) {
+    if (hasLeftTeam(id)) names.set(id, name ? name + '（已退队）' : '已退队成员')
+    else if (!name) names.set(id, memberNames.value.get(id) ?? '原负责人（成员状态未知）')
+  }
+  return names
+})
+const isDefaultView = computed(() => selectedServerView.value !== undefined && selectedServerView.value === defaultView.value)
+function clearDepartedAssignee() {
+  if (isDefaultView.value) clearDefaultView()
+  assigneeFilter.value = undefined
+}
 
 function resetDetailFilters() {
   assigneeFilter.value = undefined
@@ -238,6 +272,7 @@ async function load(resetView = false) {
     stageDropId.value = undefined
     tasks.value = []
     projectMembers.value = []
+    approverId.value = undefined
     projectFields.value = []
     fieldDialog.value = false
     newFieldName.value = ''
@@ -250,11 +285,12 @@ async function load(resetView = false) {
     memberToAdd.value = undefined
   }
   try {
-    const [projects, nextStages, nextTasks, views, fields, members] = await Promise.all([
+    const [projects, nextStages, nextTasks, views, fields, members, approver] = await Promise.all([
       projectApi.list(), projectApi.stages(id), taskApi.list(id),
       projectApi.views(id).catch(() => []),
       projectApi.fields(id).catch(() => []),
       projectApi.members(id).catch(() => []),
+      readApprover(id),
     ])
     if (version !== loadVersion) return
     const current = projects.find(item => item.id === id)
@@ -263,6 +299,7 @@ async function load(resetView = false) {
     sharedViews.value = views
     projectFields.value = fields
     projectMembers.value = members
+    approverId.value = approver
     stages.value = nextStages
     if (resetView) {
       defaultView.value = Number(localStorage.getItem(defaultViewKey.value)) || undefined
@@ -597,6 +634,13 @@ async function createTask() {
   const id = projectId.value
   creatingTask.value = true
   try {
+    if (newTaskStatus.value === 'DONE') {
+      // The project workflow may have changed while the dialog was open.
+      const approver = await readApprover(id)
+      if (id !== projectId.value || !taskDialog.value || newTaskStatus.value !== 'DONE') return
+      approverId.value = approver
+      if (doneCreationHint.value) return
+    }
     const created = await taskApi.create(id, {
       title: taskForm.title.trim(),
       priority: taskForm.priority,
@@ -725,6 +769,12 @@ async function removeProject() {
         {{ showAdvancedFilters ? '收起筛选' : hasAdvancedFilters ? '更多筛选（已应用）' : '更多筛选' }}
       </el-button>
     </div>
+    <el-alert v-if="assigneeFilter !== undefined && hasLeftTeam(assigneeFilter)" type="warning" :closable="false"
+      title="所选负责人已退队，仍可查看其历史任务。">
+      <el-button link type="primary" @click="clearDepartedAssignee">
+        {{ isDefaultView ? '清除负责人筛选并取消默认' : '清除负责人筛选' }}
+      </el-button>
+    </el-alert>
     <div v-show="showAdvancedFilters && (tasks.length || mode === 'list')" id="project-task-filters" class="task-filters task-filters-advanced">
       <el-select v-model="filters.status" aria-label="筛选状态" placeholder="所有状态" clearable>
         <el-option v-for="item in STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
@@ -974,9 +1024,11 @@ async function removeProject() {
         @dragover="draggedTask && canMoveTask(draggedTask, column.value) && $event.preventDefault()" @drop="dropTask($event, column.value)">
         <div class="col-title">
           <span>{{ column.label }}</span><span class="count">{{ column.tasks.length }}</span>
-          <el-button v-if="canMaintain && stages.length && column.value !== 'REVIEW'" link :aria-label="'在' + column.label + '新建任务'"
+          <el-button v-if="canMaintain && stages.length && column.value !== 'REVIEW' && (column.value !== 'DONE' || !doneCreationHint)"
+            link :aria-label="'在' + column.label + '新建任务'"
             @click="typeof column.value === 'number' ? openTaskDialog(column.value, 'TODO', true) : openTaskDialog(undefined, column.value)">＋</el-button>
         </div>
+        <p v-if="canMaintain && column.value === 'DONE' && doneCreationHint" class="column-empty">{{ doneCreationHint }}</p>
         <article v-for="task in column.tasks" :key="task.id" class="task-card"
           :draggable="canMaintain && (mode === 'stage' || task.status !== 'REVIEW')" @dragstart="draggedTask = task; $event.dataTransfer?.setData('text/plain', String(task.id))" @dragend="draggedTask = undefined">
           <div class="task-top">
@@ -1041,7 +1093,8 @@ async function removeProject() {
     </el-dialog>
 
     <el-dialog v-model="taskDialog" title="新建任务" width="min(440px, calc(100vw - 32px))">
-      <p class="task-number-hint">任务编号由系统生成，创建后显示在看板卡片上。</p>
+      <el-alert v-if="newTaskStatus === 'DONE' && doneCreationHint" type="warning" :title="doneCreationHint" :closable="false" />
+      <p v-else class="task-number-hint">任务编号由系统生成，创建后显示在看板卡片上。</p>
       <el-form label-position="top">
         <el-form-item label="标题" required>
           <el-input v-model="taskForm.title" maxlength="128" />
@@ -1087,7 +1140,8 @@ async function removeProject() {
       </el-form>
       <template #footer>
         <el-button @click="taskDialog = false">取消</el-button>
-        <el-button type="primary" :disabled="!taskForm.title.trim()" :loading="creatingTask" @click="createTask">创建任务</el-button>
+        <el-button type="primary" :disabled="!taskForm.title.trim() || (newTaskStatus === 'DONE' && !!doneCreationHint)"
+          :loading="creatingTask" @click="createTask">创建任务</el-button>
       </template>
     </el-dialog>
   </div>

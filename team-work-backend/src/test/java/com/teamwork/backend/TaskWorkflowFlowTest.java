@@ -16,6 +16,7 @@ import java.util.UUID;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -88,6 +89,97 @@ class TaskWorkflowFlowTest {
     }
 
     @Test
+    void reassigningBackToSameReviewerSendsOneFreshReminderPerTransfer() throws Exception {
+        var owner = register("reviewtransferowner");
+        var reviewer = register("reviewtransferreviewer");
+        var member = register("reviewtransfermember");
+        String invite = id(postJson(owner, "/api/team", "{\"name\":\"Transfers\"}"), "$.inviteCode");
+        for (var user : java.util.List.of(reviewer, member)) {
+            postJson(user, "/api/team/join", "{\"code\":\"%s\"}".formatted(invite)).andExpect(status().isOk());
+        }
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        String reviewerId = id(mvc.perform(get("/api/auth/me").session(reviewer)), "$.id");
+        String memberId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Reviews\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Delivery\"}"), "$.id");
+        configureReviewer(owner, project, ownerId);
+        String task = "/api/tasks/" + id(postJson(owner, project + "/tasks", """
+                {"title":"Review me","stageId":%s,"assigneeId":%s}
+                """.formatted(stage, memberId)), "$.id");
+        postJson(member, task + "/start", "{}").andExpect(status().isOk());
+        postJson(member, task + "/complete", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REVIEW"));
+        String transfer = task + "/approvals/" + id(mvc.perform(get(task + "/approvals").session(owner)), "$[0].id") + "/reassign";
+
+        configureReviewer(owner, project, reviewerId);
+        postJson(owner, transfer, "{}").andExpect(status().isOk());
+        delivery.deliver();
+        mvc.perform(get("/api/notifications").session(reviewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].read").value(false));
+        postJson(reviewer, "/api/notifications/read-all", "{}").andExpect(status().isOk());
+
+        for (var next : java.util.List.of(ownerId, reviewerId)) {
+            configureReviewer(owner, project, next);
+            postJson(owner, transfer, "{}").andExpect(status().isOk());
+            postJson(owner, transfer, "{}").andExpect(status().isOk()); // same assignment is a no-op
+            delivery.deliver();
+            delivery.deliver();
+        }
+        mvc.perform(get(task + "/approvals").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].approverId").value(Long.valueOf(reviewerId)))
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(get(task + "/activity").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='APPROVAL_REASSIGNED')]", hasSize(3)));
+        mvc.perform(get("/api/notifications").session(reviewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].type").value("TASK_REVIEW_REQUESTED"))
+                .andExpect(jsonPath("$[0].read").value(false)).andExpect(jsonPath("$[1].read").value(true));
+    }
+
+    private void configureReviewer(MockHttpSession owner, String project, String approver) throws Exception {
+        mvc.perform(put(project + "/workflow").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"approverId":%s,"assignmentReminder":false,"statusReminder":false,"dueReminder":false}
+                        """.formatted(approver))).andExpect(status().isOk());
+    }
+
+    @Test
+    void reopeningCompletedSuccessorStillRequiresCompletedPredecessors() throws Exception {
+        var owner = register("dependencyowner");
+        postJson(owner, "/api/team", "{\"name\":\"Schedule\"}").andExpect(status().isOk());
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Planning\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Development\"}"), "$.id");
+        String body = """
+                {"title":"%s","stageId":%s,"assigneeId":%s}
+                """;
+        String first = id(postJson(owner, project + "/tasks", body.formatted("First", stage, ownerId)), "$.id");
+        String last = id(postJson(owner, project + "/tasks", body.formatted("Last", stage, ownerId)), "$.id");
+        postJson(owner, project + "/dependencies", """
+                {"predecessorTaskId":%s,"successorTaskId":%s}
+                """.formatted(first, last)).andExpect(status().isOk());
+        for (var task : java.util.List.of(first, last)) {
+            postJson(owner, "/api/tasks/" + task + "/start", "{}").andExpect(status().isOk());
+            postJson(owner, "/api/tasks/" + task + "/complete", "{}").andExpect(status().isOk());
+        }
+        changeStatus(owner, first, "TODO").andExpect(status().isOk());
+        changeStatus(owner, last, "DOING").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("请先完成前置任务"));
+        mvc.perform(get("/api/tasks/" + last).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DONE"));
+        changeStatus(owner, last, "TODO").andExpect(status().isOk());
+        changeStatus(owner, last, "DOING").andExpect(status().isConflict());
+        changeStatus(owner, last, "DONE").andExpect(status().isConflict());
+        changeStatus(owner, first, "DONE").andExpect(status().isOk());
+        changeStatus(owner, last, "DONE").andExpect(status().isOk());
+        changeStatus(owner, last, "DOING").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DOING"));
+    }
+
+    private ResultActions changeStatus(MockHttpSession owner, String taskId, String status) throws Exception {
+        return mvc.perform(put("/api/tasks/" + taskId + "/status").session(owner).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"%s\"}".formatted(status)));
+    }
+
+    @Test
     void completedTaskKeepsHistoryAfterLeaveButRequiresAnActiveAssigneeToReopen() throws Exception {
         var owner = register("historyowner");
         var member = register("historymember");
@@ -103,13 +195,25 @@ class TaskWorkflowFlowTest {
         postJson(member, task + "/start", "{}").andExpect(status().isOk());
         postJson(member, task + "/complete", "{}").andExpect(status().isOk());
         mvc.perform(post("/api/team/leave").session(member).with(csrf())).andExpect(status().isNoContent());
+        // Both versions of the task settings form send the original assignee with a title edit.
+        mvc.perform(patch(task).session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("""
+                {"title":"Retitled","stageId":%s,"assigneeId":%s,"priority":"NONE","startDate":"","dueDate":""}
+                """.formatted(stage, assigneeId))).andExpect(status().isOk());
+        mvc.perform(get(task).session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Retitled")).andExpect(jsonPath("$.status").value("DONE"))
+                .andExpect(jsonPath("$.assigneeId").value(Long.valueOf(assigneeId)));
+        mvc.perform(get(task + "/activity").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='ASSIGNEE_CHANGED')]", hasSize(0)));
         mvc.perform(put(task + "/status").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"TODO\"}")).andExpect(status().isConflict());
         mvc.perform(get(task).session(owner)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE")).andExpect(jsonPath("$.assigneeId").value(Long.valueOf(assigneeId)));
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(task).session(owner).with(csrf())
+        mvc.perform(patch(task).session(owner).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"assigneeId\":" + ownerId + "}"))
                 .andExpect(status().isOk());
+        mvc.perform(patch(task).session(owner).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"assigneeId\":" + assigneeId + "}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(put(task + "/status").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"TODO\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("TODO"));
     }
