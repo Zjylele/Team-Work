@@ -22,7 +22,7 @@ before(async () => {
 })
 after(async () => { await browser?.close() })
 
-async function openWorkspace(t, path, config, { includeEmptyStage = false } = {}) {
+async function openWorkspace(t, path, config, { includeEmptyStage = false, fixtures = {} } = {}) {
   const context = await browser.newContext({ baseURL })
   t.after(() => context.close())
   const page = await context.newPage()
@@ -41,9 +41,13 @@ async function openWorkspace(t, path, config, { includeEmptyStage = false } = {}
   if (includeEmptyStage) stages.push({ id: 13, projectId: 1, name: '空阶段', sortOrder: 1 })
   const planRequests = []
   const viewDeletions = []
+  const writes = []
   await page.route('**/api/**', async route => {
     const request = route.request()
     const endpoint = new URL(request.url()).pathname
+    if (request.method() !== 'GET') writes.push([request.method(), endpoint, request.postDataJSON()])
+    const override = fixtures[request.method() + ' ' + endpoint]
+    if (override) return route.fulfill(override)
     if (request.method() === 'POST' && endpoint === '/api/projects/1/planning') {
       const body = request.postDataJSON()
       planRequests.push(body)
@@ -71,12 +75,13 @@ async function openWorkspace(t, path, config, { includeEmptyStage = false } = {}
       '/api/projects': [{ id: 1, name: '测试项目', visibility: 'SHARED', role: 'OWNER' }],
       '/api/projects/1/stages': stages,
       '/api/projects/1/views': views,
+      '/api/projects/1/workflow': { approverId: null },
       '/api/projects/1/tasks': [task, { ...task, id: 2, title: '其它任务', status: 'DONE' }],
     }
     return route.fulfill({ json: responses[endpoint] ?? [] })
   })
   await page.goto(path)
-  return { page, planRequests, viewDeletions }
+  return { page, planRequests, viewDeletions, writes }
 }
 
 async function openFilters(page) {
@@ -183,4 +188,129 @@ test('#32 clears the deleted stage filter even when refreshing the stage list fa
   await filters.getByText('测试视图 · 个人', { exact: true }).waitFor()
   await page.getByText('保留的任务', { exact: true }).waitFor()
   assert.equal(await page.getByText('其它任务', { exact: true }).count(), 0)
+})
+
+test('#41 checks the 64-character portfolio limit before both create and edit', async t => {
+  const current = { id: 2, name: '原项目集', projectIds: [] }
+  const { page, writes } = await openWorkspace(t, '/portfolios', null, { fixtures: {
+    'GET /api/portfolios': { json: [current] },
+    'GET /api/portfolios/2/summary': { json: { total: 0, memberLoads: [] } },
+    'POST /api/portfolios': { json: current },
+    'PUT /api/portfolios/2': { json: current },
+  } })
+  for (const name of ['新建项目集', '编辑项目集']) {
+    await page.getByRole('button', { name }).click()
+    const dialog = page.getByRole('dialog', { name })
+    const field = dialog.getByRole('textbox')
+    const save = dialog.getByRole('button', { name: '保存', exact: true })
+    const before = writes.length
+    await field.fill('研'.repeat(65))
+    await dialog.getByText(/名称不能超过 64 个字符/).waitFor()
+    assert.equal(await save.isDisabled(), true)
+    await field.press('Enter')
+    assert.equal(writes.length, before)
+    await field.fill('研'.repeat(64))
+    await save.click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(writes.length, before + 1)
+    assert.equal(writes.at(-1)[2].name, '研'.repeat(64))
+  }
+  assert.deepEqual(writes.map(([verb, path]) => [verb, path]), [['POST', '/api/portfolios'], ['PUT', '/api/portfolios/2']])
+})
+
+test('#46 explains a departed assignee and clears only that filter and the browser default', async t => {
+  const { page, writes } = await openWorkspace(t, projectPath, { assigneeId: 8, status: 'TODO' })
+  await page.getByText(/负责人已退队/).waitFor()
+  await page.getByText('没有匹配的任务', { exact: true }).waitFor()
+  await openFilters(page)
+  await page.locator('#project-task-filters').getByText('已退队成员', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '清除负责人筛选并取消默认' }).click()
+  await page.getByText('保留的任务', { exact: true }).waitFor()
+  assert.equal(await page.getByText('其它任务', { exact: true }).count(), 0)
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), defaultKey), null)
+  await page.reload()
+  await page.getByRole('button', { name: '列表', exact: true }).click()
+  await page.getByText('其它任务', { exact: true }).waitFor()
+  await openFilters(page)
+  await selectSavedView(page, '测试视图 · 个人')
+  await page.getByRole('button', { name: '清除负责人筛选', exact: true }).click()
+  await page.getByText('保留的任务', { exact: true }).waitFor()
+  assert.deepEqual(writes, [])
+})
+
+test('#46 preserves historical task matches for departed members', async t => {
+  const past = { ...task, id: 9, assigneeId: 8, assigneeName: '苏青', title: '已交付文档', status: 'DONE' }
+  const { page } = await openWorkspace(t, projectPath, { assigneeId: 8 }, { fixtures: {
+    'GET /api/projects/1/tasks': { json: [task, past] },
+  } })
+  await page.getByText('已交付文档', { exact: true }).waitFor()
+  assert.equal(await page.getByText('保留的任务', { exact: true }).count(), 0)
+  await openFilters(page)
+  await page.locator('#project-task-filters').getByText('苏青（已退队）', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), defaultKey), '7')
+})
+
+test('#46 an active member without tasks is not marked as departed', async t => {
+  const { page } = await openWorkspace(t, projectPath, { assigneeId: 8 }, { fixtures: {
+    'GET /api/team/members': { json: [account, { id: 8, displayName: '苏青' }] },
+  } })
+  await page.getByText('没有匹配的任务', { exact: true }).waitFor()
+  await openFilters(page)
+  await page.locator('#project-task-filters').getByText('苏青', { exact: true }).waitFor()
+  assert.equal(await page.getByText(/负责人已退队/).count(), 0)
+})
+
+test('#48 compares the union of saved and current tasks, but not if the baseline failed', async t => {
+  const fixtures = {
+    'GET /api/projects/1/baselines': { json: [{ id: 3, name: '发布排期' }, { id: 4, name: '旧排期' }] },
+    'GET /api/projects/1/baselines/3': { json: [
+      { taskId: 1, title: task.title, startDate: null, dueDate: '2026-12-12' },
+      { taskId: 2, title: '已移除任务', startDate: null, dueDate: null },
+    ] },
+    'GET /api/projects/1/baselines/4': { status: 500, json: { message: '读取失败' } },
+    'GET /api/projects/1/tasks': { json: [
+      { ...task, dueDate: '2026-12-14' },
+      { ...task, id: 3, title: '新增任务', startDate: '2026-12-15', dueDate: '2026-12-16' },
+    ] },
+  }
+  const { page } = await openWorkspace(t, projectPath + '/operations', null, { fixtures })
+  const panel = page.locator('.baseline-panel')
+  async function choose(name) {
+    await panel.locator('.el-select').click()
+    await page.getByRole('option', { name }).click()
+  }
+  await choose('发布排期')
+  await panel.getByText('延后 2 天').waitFor()
+  await panel.getByText('当前任务已不存在').waitFor()
+  const added = panel.getByRole('row', { name: /新增任务/ })
+  await added.getByText('基线后新增').waitFor()
+  await added.getByText('2026-12-15 至 2026-12-16').waitFor()
+  assert.equal(await panel.locator('tbody tr').count(), 3)
+  await choose('旧排期')
+  await panel.getByText('基线读取失败').waitFor()
+  assert.equal(await panel.getByText('基线后新增').count(), 0)
+})
+
+test('#51 only approval-free boards offer direct creation in Done', async t => {
+  const fixtures = { 'GET /api/projects/1/workflow': { json: { approverId: 1 } } }
+  const { page, writes } = await openWorkspace(t, projectPath, { mode: 'board' }, { fixtures })
+  const create = status => page.getByRole('button', { name: '在' + status + '新建任务' })
+  await create('进行中').waitFor()
+  assert.equal(await create('已完成').count(), 0)
+  assert.equal(await create('待验收').count(), 0)
+  await page.locator('[data-status=DONE]').getByText(/审批通过后/).waitFor()
+  fixtures['GET /api/projects/1/workflow'] = { status: 503, json: { message: '暂不可用' } }
+  await page.reload()
+  await create('待开始').waitFor()
+  assert.equal(await create('已完成').count(), 0)
+  fixtures['GET /api/projects/1/workflow'] = { json: { approverId: null } }
+  await page.reload()
+  await create('已完成').click()
+  const dialog = page.getByRole('dialog', { name: '新建任务' })
+  await dialog.getByRole('textbox', { name: '标题' }).fill('待审批')
+  // Another administrator just enabled approval while this dialog was open.
+  fixtures['GET /api/projects/1/workflow'] = { json: { approverId: 1 } }
+  await dialog.getByRole('button', { name: '创建任务' }).click()
+  await dialog.getByText(/审批通过后/).waitFor()
+  assert.deepEqual(writes, [])
 })

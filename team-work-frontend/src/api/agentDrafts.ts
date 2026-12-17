@@ -32,6 +32,7 @@ export interface DraftData {
   plans: DraftPlan[]
   notes: string
   removed: string[]
+  readonly extractionWarning?: string
 }
 export interface DraftPreview {
   blockers: string[]

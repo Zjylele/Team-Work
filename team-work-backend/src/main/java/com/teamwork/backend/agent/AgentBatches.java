@@ -140,6 +140,7 @@ public class AgentBatches {
         options.members().forEach(m->members.put(m.id(),m.name()));
         var roles=new HashMap<Long,String>();
         var stages=new HashMap<String,Long>();
+        var ambiguousStages=new HashSet<String>();
         var existing=new HashMap<Long,TaskService.TaskView>();
         var lines=new ArrayList<String>();
         var changed=new ArrayList<Long>();
@@ -170,7 +171,7 @@ public class AgentBatches {
         if(projectId!=null) {
             stages.clear();
             for(var stage:projects.stages(projects.requireAccessible(projectId,actor))) {
-                require(stages.put(stage.name(),stage.id())==null,"存在同名阶段，请先在项目中区分阶段");
+                if(stages.putIfAbsent(stage.name(),stage.id())!=null) ambiguousStages.add(stage.name());
             }
         }
         Set<Long> reassigned=new HashSet<>();
@@ -196,6 +197,7 @@ public class AgentBatches {
             if("CREATE_TASK".equals(action.type())) {
                 require(action.title()!=null&&!action.title().isBlank()&&action.title().length()<=128,"请填写任务标题");
                 require(stages.containsKey(action.stage()),"请选择项目已有阶段，新项目可使用模板阶段");
+                require(!ambiguousStages.contains(action.stage()),"存在同名阶段「"+action.stage()+"」，请先在项目中区分阶段");
                 String due=action.due()==null||action.due().isBlank()?null:action.due();
                 try { if(due!=null) LocalDate.parse(due); }
                 catch(java.time.DateTimeException e) { throw new ApiException(400,"请检查截止日期"); }

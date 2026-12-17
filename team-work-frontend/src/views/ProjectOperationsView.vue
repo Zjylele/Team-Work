@@ -12,7 +12,14 @@ import '../styles/project-workspace.css'
 interface Workflow { approverId: number | null; assignmentReminder: boolean; statusReminder: boolean; dueReminder: boolean }
 interface Baseline { id: number; name: string; createdAt: string }
 interface Snapshot { taskId: number; title: string; startDate: string | null; dueDate: string | null }
-interface Capacity { accountId: number; taskCount: number; loggedMinutes: number; capacityMinutes: number; plannedMinutes: number }
+interface Capacity {
+  accountId: number
+  taskCount: number
+  loggedMinutes: number
+  capacityMinutes: number
+  plannedMinutes: number
+  activeContributor?: boolean
+}
 const route = useRoute()
 const session = useSessionStore()
 const projectId = computed(() => Number(route.params.projectId))
@@ -42,26 +49,37 @@ const activeReminders = computed(() => reminders.filter(reminder => workflow.val
 const totals = computed(() => (capacity.value ?? []).reduce((sum, row) => ({
   planned: sum.planned + row.plannedMinutes,
   logged: sum.logged + row.loggedMinutes,
+  activeLogged: sum.activeLogged + (row.activeContributor === false ? 0 : row.loggedMinutes),
   available: sum.available + row.capacityMinutes,
-}), { planned: 0, logged: 0, available: 0 }))
-const taskById = computed(() => new Map(currentTasks.value?.map(task => [task.id, task])))
+}), { planned: 0, logged: 0, activeLogged: 0, available: 0 }))
 const hoursFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 function hours(minutes: number) { return hoursFormatter.format(minutes / 60) + ' h' }
 function utilization(logged: number, available: number) { return available > 0 ? Math.round(logged / available * 100) : null }
 function dateRange(start: string | null, end: string | null) {
   return start || end ? `${start ?? '未设开始'} 至 ${end ?? '未设截止'}` : '未排期'
 }
-const snapshotRows = computed(() => snapshot.value.map(item => {
-  const current = taskById.value.get(item.taskId)
-  const offset = current?.dueDate && item.dueDate
-    ? Math.round((Date.parse(current.dueDate) - Date.parse(item.dueDate)) / 86_400_000)
-    : null
-  return {
-    ...item,
-    offset,
-    currentRange: current ? dateRange(current.startDate, current.dueDate) : currentTasks.value ? '当前任务已不存在' : '当前排期不可用',
+const snapshotRows = computed(() => {
+  // A failed read is not an empty baseline: don't classify every task as new.
+  if (snapshotError.value) return []
+  const remaining = new Map(currentTasks.value?.map(task => [task.id, task]))
+  const rows = snapshot.value.map(item => {
+    const current = remaining.get(item.taskId)
+    remaining.delete(item.taskId)
+    const offset = current?.dueDate && item.dueDate
+      ? Math.round((Date.parse(current.dueDate) - Date.parse(item.dueDate)) / 86_400_000)
+      : null
+    return {
+      title: item.title,
+      baselineRange: dateRange(item.startDate, item.dueDate),
+      currentRange: current ? dateRange(current.startDate, current.dueDate) : currentTasks.value ? '当前任务已不存在' : '当前排期不可用',
+      offset,
+    }
+  })
+  for (const task of remaining.values()) {
+    rows.push({ title: task.title, baselineRange: '基线后新增', currentRange: dateRange(task.startDate, task.dueDate), offset: null })
   }
-}))
+  return rows
+})
 function person(id: number) { return members.value.find(m => m.accountId === id)?.displayName ?? session.members.find(m => m.id === id)?.displayName ?? '#' + id }
 function report(error: unknown) { ElMessage.error(error instanceof Error ? error.message : '请求失败') }
 async function load() {
@@ -194,15 +212,20 @@ watch(dates, () => { capacity.value = undefined })
             start-placeholder="开始日期" end-placeholder="结束日期" aria-label="工时统计日期" />
           <el-button :icon="Search" type="primary" native-type="submit" :disabled="busy || !dates">查询</el-button>
         </el-form>
-        <p class="pw-muted capacity-note">每个工作日按 8 小时估算可用容量。计划工时汇总与所选区间重叠任务的完整估算，实际工时按区间内的登记记录统计。</p>
+        <p class="pw-muted capacity-note">实际工时包含所选区间内的全部登记，退队后仍保留。可用容量按当前可参与成员每个工作日 8 小时计算，团队饱和度只计这些成员的工时。计划工时统计其与区间重叠任务的完整估算。</p>
         <template v-if="capacity?.length">
           <div class="pw-stats capacity-stats">
             <div class="pw-stat"><small>计划工时</small><strong>{{ hours(totals.planned) }}</strong></div>
             <div class="pw-stat"><small>实际工时</small><strong>{{ hours(totals.logged) }}</strong></div>
-            <div class="pw-stat"><small>团队饱和度</small><strong>{{ totals.available > 0 ? utilization(totals.logged, totals.available) + '%' : '—' }}</strong><small>可用 {{ hours(totals.available) }}</small></div>
+            <div class="pw-stat"><small>团队饱和度</small><strong>{{ totals.available > 0 ? utilization(totals.activeLogged, totals.available) + '%' : '—' }}</strong><small>可用 {{ hours(totals.available) }}</small></div>
           </div>
           <el-table :data="capacity">
-            <el-table-column label="成员" min-width="100"><template #default="{ row }">{{ person(row.accountId) }}</template></el-table-column>
+            <el-table-column label="成员" min-width="108">
+              <template #default="{ row }">
+                <div>{{ person(row.accountId) }}</div>
+                <small v-if="row.activeContributor === false" class="pw-muted">仅计历史工时</small>
+              </template>
+            </el-table-column>
             <el-table-column label="任务数" prop="taskCount" width="72" />
             <el-table-column label="计划" min-width="73"><template #default="{ row }">{{ hours(row.plannedMinutes) }}</template></el-table-column>
             <el-table-column label="实际 / 可用" min-width="126"><template #default="{ row }">{{ hours(row.loggedMinutes) }} / {{ hours(row.capacityMinutes) }}</template></el-table-column>
@@ -241,9 +264,7 @@ watch(dates, () => { capacity.value = undefined })
       <el-table v-if="selected" v-loading="snapshotLoading" :data="snapshotRows"
         :empty-text="snapshotError ? '基线读取失败' : '该基线没有任务'">
         <el-table-column label="任务" prop="title" min-width="134" />
-        <el-table-column label="基线计划区间" min-width="195">
-          <template #default="{ row }">{{ dateRange(row.startDate, row.dueDate) }}</template>
-        </el-table-column>
+        <el-table-column label="基线计划区间" prop="baselineRange" min-width="195" />
         <el-table-column label="当前计划区间" prop="currentRange" min-width="195" />
         <el-table-column label="截止日期偏差" min-width="110">
           <template #default="{ row }">
