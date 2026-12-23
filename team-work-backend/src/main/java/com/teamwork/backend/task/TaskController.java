@@ -36,7 +36,8 @@ public class TaskController {
     @PostMapping("/api/projects/{projectId}/tasks")
     public TaskService.TaskView create(@PathVariable Long projectId, @Valid @RequestBody TaskRequest request) {
         return taskService.create(currentAccount.requireCreator(), projectId, request.title(), request.description(),
-                request.assigneeId(), request.stageId(), request.priority(), request.dueDate(), request.startDate());
+                request.assigneeId(), request.stageId(), request.priority(), request.dueDate(), request.startDate(),
+                request.initialStatus());
     }
 
     @GetMapping("/api/tasks/{taskId}")
@@ -93,7 +94,8 @@ public class TaskController {
             @Size(max = 2000, message = "说明最长 2000 个字符")
             String description,
             @NotNull(message = "请指定负责人") Long assigneeId,
-            @NotNull(message = "请指定阶段") Long stageId, String priority, String dueDate, String startDate
+            @NotNull(message = "请指定阶段") Long stageId, String priority, String dueDate, String startDate,
+            String initialStatus
     ) {
     }
 

@@ -135,6 +135,77 @@ class TaskWorkflowFlowTest {
                 .andExpect(jsonPath("$[0].read").value(false)).andExpect(jsonPath("$[1].read").value(true));
     }
 
+    @Test
+    void creatingInDoneWithApprovalEnabledIsRejectedWithoutResidualTaskOrNotification() throws Exception {
+        var owner = register("initialdoneowner");
+        var member = register("initialdoneassignee");
+        String invite = id(postJson(owner, "/api/team", "{\"name\":\"Initial status\"}"), "$.inviteCode");
+        postJson(member, "/api/team/join", "{\"code\":\"%s\"}".formatted(invite)).andExpect(status().isOk());
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        String memberId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String projectId = id(postJson(owner, "/api/projects", "{\"name\":\"Initial status\"}"), "$.id");
+        String project = "/api/projects/" + projectId;
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Development\"}"), "$.id");
+        mvc.perform(put(project + "/workflow").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"approverId":%s,"assignmentReminder":true,"statusReminder":true,"dueReminder":false}
+                        """.formatted(ownerId))).andExpect(status().isOk());
+        String body = """
+                {"title":"Must not exist","stageId":%s,"assigneeId":%s,"initialStatus":"DONE"}
+                """.formatted(stage, memberId);
+        postJson(owner, project + "/tasks", body).andExpect(status().isConflict());
+        mvc.perform(get(project + "/tasks").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM task WHERE project_id=?", Integer.class, projectId));
+        delivery.deliver();
+        mvc.perform(get("/api/notifications").session(member)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        postJson(owner, project + "/tasks", """
+                {"title":"Allowed doing","stageId":%s,"assigneeId":%s,"initialStatus":"DOING"}
+                """.formatted(stage, memberId)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DOING"));
+    }
+
+    @Test
+    void initialStatusSupportsExistingStatesAndNeverCreatesReviewWithoutApproval() throws Exception {
+        var owner = register("initialstatusesowner");
+        var member = register("initialstatusesassignee");
+        String invite = id(postJson(owner, "/api/team", "{\"name\":\"Initial status supported\"}"), "$.inviteCode");
+        postJson(member, "/api/team/join", "{\"code\":\"%s\"}".formatted(invite)).andExpect(status().isOk());
+        String memberId = id(mvc.perform(get("/api/auth/me").session(member)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Initial status supported\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Development\"}"), "$.id");
+        postJson(member, project + "/tasks", """
+                {"title":"Forbidden","stageId":%s,"assigneeId":%s,"initialStatus":"DOING"}
+                """.formatted(stage, memberId)).andExpect(status().isForbidden());
+        for (String invalid : java.util.List.of("REVIEW", "UNKNOWN", "")) {
+            postJson(owner, project + "/tasks", """
+                    {"title":"Invalid initial state","stageId":%s,"assigneeId":%s,"initialStatus":"%s"}
+                    """.formatted(stage, memberId, invalid)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(project + "/tasks").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        postJson(owner, project + "/tasks", """
+                {"title":"Default","stageId":%s,"assigneeId":%s}
+                """.formatted(stage, memberId)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("TODO"));
+        for (String status : java.util.List.of("TODO", "DOING", "DONE")) {
+            String taskId = id(postJson(owner, project + "/tasks", """
+                    {"title":"Initial %s","stageId":%s,"assigneeId":%s,"initialStatus":"%s"}
+                    """.formatted(status, stage, memberId, status))
+                    .andExpect(jsonPath("$.status").value(status)), "$.id");
+            String task = "/api/tasks/" + taskId;
+            mvc.perform(get(task).session(owner)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value(status));
+            mvc.perform(get(task + "/activity").session(owner)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.action=='STATUS_CHANGED')]", hasSize(status.equals("TODO") ? 0 : 1)));
+            if (!status.equals("TODO")) {
+                org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM notification WHERE task_id=? AND type='TASK_STATUS_CHANGED'", Integer.class, taskId));
+            }
+            org.junit.jupiter.api.Assertions.assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM notification WHERE task_id=? AND type='TASK_ASSIGNED'", Integer.class, taskId));
+        }
+    }
+
     private void configureReviewer(MockHttpSession owner, String project, String approver) throws Exception {
         mvc.perform(put(project + "/workflow").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("""

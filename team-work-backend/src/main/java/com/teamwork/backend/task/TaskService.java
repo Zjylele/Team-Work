@@ -87,6 +87,13 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView create(TeamMember creator, Long projectId, String title, String description,
                            Long assigneeId, Long stageId, String priority, String dueDate, String startDate) {
+        return create(creator, projectId, title, description, assigneeId, stageId, priority, dueDate, startDate, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TaskView create(TeamMember creator, Long projectId, String title, String description,
+                           Long assigneeId, Long stageId, String priority, String dueDate, String startDate,
+                           String initialStatus) {
         creator = projectService.requireActiveMembership(creator, true);
         if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建任务");
         Project project = projectService.requireAccessible(projectId, creator);
@@ -97,6 +104,15 @@ public class TaskService {
             throw new ApiException(400, "阶段不属于该项目");
         }
         projectService.requireAssignable(project.getId(), assigneeId, creator.getTeamId());
+        String targetStatus = initialStatus == null ? TaskItem.TODO : initialStatus;
+        if (!TaskItem.valid(targetStatus)) {
+            throw new ApiException(400, "状态只能是待开始、进行中或已完成");
+        }
+        // Workflow configuration is saved under the same project lock. Reject a forbidden
+        // initial state before inserting the task or enqueuing assignment notifications.
+        if (TaskItem.DONE.equals(targetStatus) && workflow.config(projectId).approverId() != null) {
+            throw new ApiException(409, "请通过审批完成或退回任务");
+        }
         TaskItem task = new TaskItem();
         task.setProjectId(project.getId());
         task.setStageId(stage.getId());
@@ -109,6 +125,10 @@ public class TaskService {
         task.setCreatedAt(teamCalendar.now());
         tasks.insert(task);
         notifyAssignment(task, creator);
+        if (!TaskItem.TODO.equals(targetStatus)) {
+            requireCompletedPredecessors(task);
+            transition(creator, task, targetStatus);
+        }
         return toView(task);
     }
 
