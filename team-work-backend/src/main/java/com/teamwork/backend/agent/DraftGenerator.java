@@ -17,6 +17,8 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import static com.teamwork.backend.agent.DraftData.MAX_ITEMS;
+
 @Component
 public class DraftGenerator {
     private static final String INSTRUCTIONS = """
@@ -35,7 +37,7 @@ public class DraftGenerator {
             """;
 
     private static final Pattern FIELD = Pattern.compile(
-            "^(项目名称|项目名|项目|项目目标|目标|交付物|验收条件|验收标准|验收|阶段|负责人|责任人|备注|任务|里程碑|周期|模块)[：:]\\s*(.*)$");
+            "^(项目名称|项目名|项目|项目目标|目标|交付物|验收条件|验收标准|验收|阶段|负责人|责任人|备注|任务|里程碑|周期|迭代|模块)[：:]\\s*(.*)$");
     private static final Pattern DATE = Pattern.compile("(?<!\\d)(\\d{4}-\\d{2}-\\d{2})(?!\\d)");
     private static final String DATE_OR_RANGE = DATE.pattern() + "(?:\\s*(?:至|到|[-~～—])\\s*" + DATE.pattern() + ")?";
     private static final Pattern MILESTONE_NAME_DATE = Pattern.compile("[（(]\\s*" + DATE_OR_RANGE + "\\s*[）)]|" + DATE_OR_RANGE);
@@ -61,7 +63,6 @@ public class DraftGenerator {
     private static final Pattern BULLET = Pattern.compile("^\\s*(?:[-*+]\\s+|\\d+[.)、]\\s*)");
     private static final Pattern INJECTION = Pattern.compile(
             "(?i)(ignore.{0,30}instructions|system prompt|忽略.{0,15}(?:指令|规则)|系统提示词|绕过.{0,12}(?:权限|审核))");
-    private static final int MAX_ITEMS = 50;
     private static final String ASSIGNMENT_START = "([\\p{L}·]{1,20})\\s*负责(?!人)";
     private static final Pattern ASSIGNMENT = Pattern.compile("^" + ASSIGNMENT_START + "\\s*[：:]?\\s*(.+)$");
     private static final Pattern ASSIGNMENT_SEPARATOR = Pattern.compile(
@@ -89,11 +90,11 @@ public class DraftGenerator {
             return local;
         }
         try {
-            return model.document(INSTRUCTIONS, source, 4000, content -> modelDraft(source, local.notes(), content));
+            return model.document(INSTRUCTIONS, source, 4000, content -> modelDraft(source, local, content));
         } catch (AgentModel.ProviderException | tools.jackson.core.JacksonException | IllegalArgumentException invalid) {
             return new DraftData(local.name(), local.visibility(), local.templateId(), local.goal(),
                     local.deliverables(), local.acceptance(), false, local.stages(), local.tasks(), local.plans(),
-                    local.notes() + "\n模型暂不可用或返回无效草案，已改用本地提取，请核对。", List.of());
+                    local.notes() + "\n模型暂不可用或返回无效草案，已改用本地提取，请核对。", List.of(), local.extractionWarning());
         }
     }
 
@@ -103,6 +104,7 @@ public class DraftGenerator {
         var tasks = new ArrayList<DraftData.Task>();
         var plans = new ArrayList<DraftData.Plan>();
         var notes = new ArrayList<String>();
+        var truncated = new LinkedHashSet<String>();
         String section = "";
         String stage = "";
         String location = "粘贴正文";
@@ -185,16 +187,19 @@ public class DraftGenerator {
             // Only split at another explicit assignment or dated deliverable. Keep ordinary
             // commas inside the task, including a trailing deadline for that same person.
             if ((!field.matches() || section.equals("task")) && ASSIGNMENT.matcher(item).matches()) {
-                int firstTask = tasks.size();
                 for (String clause : ASSIGNMENT_SEPARATOR.split(item)) {
-                    if (tasks.size() >= MAX_ITEMS) break;
+                    if (tasks.size() >= MAX_ITEMS) {
+                        truncated.add("任务");
+                        adjacentTask = -1;
+                        break;
+                    }
                     String part = clause.strip();
                     tasks.add(task(tasks.size(), part, stage, location, part, true));
+                    adjacentTask = tasks.size() - 1;
                 }
-                if (tasks.size() > firstTask) adjacentTask = tasks.size() - 1;
                 continue;
             }
-            switch (section) {
+            switch (section.isEmpty() && listed ? "task" : section) {
                 case "name" -> {
                     data.putIfAbsent("name", limit(item, 120));
                     section = "";
@@ -206,6 +211,7 @@ public class DraftGenerator {
                     if (stages.size() < MAX_ITEMS) {
                         stages.add(stage);
                     } else if (!stages.contains(stage)) {
+                        truncated.add("阶段");
                         stage = "";
                     }
                     section = "task";
@@ -214,6 +220,8 @@ public class DraftGenerator {
                     if (tasks.size() < MAX_ITEMS) {
                         tasks.add(task(tasks.size(), item, stage, location, original, false));
                         adjacentTask = tasks.size() - 1;
+                    } else {
+                        truncated.add("任务");
                     }
                 }
                 case "MILESTONE", "MODULE", "CYCLE" -> {
@@ -224,34 +232,30 @@ public class DraftGenerator {
                         plans.add(new DraftData.Plan("p" + (plans.size() + 1), section,
                                 limit(name, 120), section.equals("MILESTONE") && lastDate.isEmpty() ? "" : firstDate,
                                 lastDate.isEmpty() && section.equals("MILESTONE") ? firstDate : lastDate, List.of()));
-                    }
-                }
-                default -> {
-                    if (listed && tasks.size() < MAX_ITEMS) {
-                        tasks.add(task(tasks.size(), item, stage, location, original, false));
-                        adjacentTask = tasks.size() - 1;
+                    } else {
+                        truncated.add("计划");
                     }
                 }
             }
         }
         if (tasks.isEmpty() && data.containsKey("deliverables")) {
             for (String deliverable : data.get("deliverables").split("\n")) {
-                tasks.add(new DraftData.Task("t" + (tasks.size() + 1), limit("完成" + deliverable, 120),
-                        "", null, "", "", "助手建议", "交付物：" + limit(deliverable, 200), ""));
                 if (tasks.size() == MAX_ITEMS) {
+                    truncated.add("任务");
                     break;
                 }
+                tasks.add(new DraftData.Task("t" + (tasks.size() + 1), limit("完成" + deliverable, 120),
+                        "", null, "", "", "助手建议", "交付物：" + limit(deliverable, 200), ""));
             }
         }
-        if (stages.size() == MAX_ITEMS || tasks.size() == MAX_ITEMS || plans.size() == MAX_ITEMS) {
-            notes.add("草案每类最多提取 50 项，请核对或拆分材料。");
-        }
+        String warning = truncated.isEmpty() ? "" : "本地解析发现" + String.join("、", truncated)
+                + "超过 " + MAX_ITEMS + " 项，超出部分未导入。若要保留全部内容，请拆分材料后重新上传。";
         if (data.getOrDefault("name", "").isBlank() || tasks.isEmpty()) {
             notes.add("请补充材料中未明确列出的项目名称或任务。");
         }
         return new DraftData(data.getOrDefault("name", ""), "PRIVATE", null, data.getOrDefault("goal", ""),
                 data.getOrDefault("deliverables", ""), data.getOrDefault("acceptance", ""), false,
-                List.copyOf(stages), List.copyOf(tasks), List.copyOf(plans), String.join("\n", notes), List.of());
+                List.copyOf(stages), List.copyOf(tasks), List.copyOf(plans), String.join("\n", notes), List.of(), warning);
     }
 
     private static DraftData.Task task(int index, String item, String stage, String location, String evidence,
@@ -321,7 +325,7 @@ public class DraftGenerator {
                 .replaceAll("^[：:，,；;|~～\\s]+|[：:，,；;|~～\\s]+$", "");
     }
 
-    private DraftData modelDraft(String source, String notes, String content) {
+    private DraftData modelDraft(String source, DraftData local, String content) {
         var response = json.reader()
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -368,7 +372,7 @@ public class DraftGenerator {
         return new DraftData(value(response.path("name"), 120, false), "PRIVATE", null,
                 value(response.path("goal"), 1500, false), value(response.path("deliverables"), 1500, false),
                 value(response.path("acceptance"), 1500, false), false, List.copyOf(stages), List.copyOf(tasks),
-                List.copyOf(plans), notes, List.of());
+                List.copyOf(plans), local.notes(), List.of(), local.extractionWarning());
     }
 
     private static void fields(JsonNode node, Set<String> names) {
@@ -424,7 +428,7 @@ public class DraftGenerator {
             case "任务", "任务列表", "任务清单" -> "task";
             case "里程碑" -> "MILESTONE";
             case "模块" -> "MODULE";
-            case "周期" -> "CYCLE";
+            case "周期", "迭代" -> "CYCLE";
             default -> "";
         };
     }

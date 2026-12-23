@@ -60,6 +60,7 @@ public class DraftPublisher {
         options.members().forEach(member -> members.put(member.id(), clean(member.name())));
         var blockers = new ArrayList<String>();
         var warnings = new ArrayList<String>();
+        if (!data.extractionWarning().isBlank()) warnings.add(data.extractionWarning());
         var additions = new ArrayList<String>();
         if (!TeamMember.CREATOR.equals(actor.getRole())) blockers.add("只有团队创建者可以确认立项");
         checkText(blockers, "项目名称", data.name(), 64);
@@ -88,8 +89,9 @@ public class DraftPublisher {
 
         Map<String, DraftData.Task> byId = new LinkedHashMap<>();
         if (data.tasks().isEmpty()) blockers.add("请保留至少一项可开工任务");
-        if (data.tasks().size()>50 || data.stages().size()>50 || data.plans().size()>50)
-            blockers.add("每份草案的任务、阶段和计划各最多 50 项，请拆分后提交");
+        if (data.tasks().size() > DraftData.MAX_ITEMS || data.stages().size() > DraftData.MAX_ITEMS
+                || data.plans().size() > DraftData.MAX_ITEMS)
+            blockers.add("每份草案的任务、阶段和计划各最多 " + DraftData.MAX_ITEMS + " 项，请拆分后提交");
         for (DraftData.Task task : data.tasks()) {
             String label = "任务「" + clean(task.title()) + "」";
             if (clean(task.id()).isEmpty() || byId.putIfAbsent(task.id(), task) != null) blockers.add(label + "编号缺失或重复");

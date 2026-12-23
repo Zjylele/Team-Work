@@ -90,7 +90,7 @@ function report(cause: unknown) {
       const labels: Record<keyof DraftData, string> = {
         name: '项目名称', visibility: '可见性', templateId: '模板', goal: '目标', deliverables: '交付物',
         acceptance: '验收条件', skipBrief: '立项说明选项', stages: '阶段', tasks: '任务', plans: '计划',
-        notes: '补充说明', removed: '移除清单',
+        notes: '补充说明', removed: '移除清单', extractionWarning: '材料提取提示',
       }
       differences.value = (Object.keys(labels) as (keyof DraftData)[])
         .filter(key => JSON.stringify(current.data?.[key]) !== JSON.stringify(latest.data?.[key]))
@@ -210,7 +210,11 @@ function checkPreview() {
 function confirmDraft() {
   return run(async () => {
     const current = draft.value
-    if (!current || dirty.value || !preview.value || preview.value.blockers.length || !window.confirm('按当前保存版本创建项目及预览中的业务记录？')) return
+    if (!current || dirty.value || !preview.value || preview.value.blockers.length) return
+    const question = current.data?.extractionWarning
+      ? `${current.data.extractionWarning}\n\n确认仅按当前预览创建项目及相关记录吗？`
+      : '按当前保存版本创建项目及预览中的业务记录？'
+    if (!window.confirm(question)) return
     confirmPending.value = true
     try {
       const key = current.id + '/' + current.version

@@ -87,6 +87,13 @@ public class TaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TaskView create(TeamMember creator, Long projectId, String title, String description,
                            Long assigneeId, Long stageId, String priority, String dueDate, String startDate) {
+        return create(creator, projectId, title, description, assigneeId, stageId, priority, dueDate, startDate, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TaskView create(TeamMember creator, Long projectId, String title, String description,
+                           Long assigneeId, Long stageId, String priority, String dueDate, String startDate,
+                           String initialStatus) {
         creator = projectService.requireActiveMembership(creator, true);
         if (!TeamMember.CREATOR.equals(creator.getRole())) throw new ApiException(403, "只有创建者可以创建任务");
         Project project = projectService.requireAccessible(projectId, creator);
@@ -97,6 +104,15 @@ public class TaskService {
             throw new ApiException(400, "阶段不属于该项目");
         }
         projectService.requireAssignable(project.getId(), assigneeId, creator.getTeamId());
+        String targetStatus = initialStatus == null ? TaskItem.TODO : initialStatus;
+        if (!TaskItem.valid(targetStatus)) {
+            throw new ApiException(400, "状态只能是待开始、进行中或已完成");
+        }
+        // Workflow configuration is saved under the same project lock. Reject a forbidden
+        // initial state before inserting the task or enqueuing assignment notifications.
+        if (TaskItem.DONE.equals(targetStatus) && workflow.config(projectId).approverId() != null) {
+            throw new ApiException(409, "请通过审批完成或退回任务");
+        }
         TaskItem task = new TaskItem();
         task.setProjectId(project.getId());
         task.setStageId(stage.getId());
@@ -106,9 +122,13 @@ public class TaskService {
         task.setStatus(TaskItem.TODO);
         task.setPriority("NONE");
         applyPlanning(task, priority, dueDate, startDate);
-        task.setCreatedAt(LocalDateTime.now());
+        task.setCreatedAt(teamCalendar.now());
         tasks.insert(task);
         notifyAssignment(task, creator);
+        if (!TaskItem.TODO.equals(targetStatus)) {
+            requireCompletedPredecessors(task);
+            transition(creator, task, targetStatus);
+        }
         return toView(task);
     }
 
@@ -170,7 +190,9 @@ public class TaskService {
         String oldStartDate = java.util.Objects.toString(task.getStartDate(), null);
         applyPlanning(task, priority, dueDate, startDate);
         Long previousAssignee = task.getAssigneeId();
-        if (assigneeId != null) {
+        // The full settings form echoes the historical assignee, who may have left since completion.
+        boolean keepHistoricalAssignee = TaskItem.DONE.equals(task.getStatus()) && previousAssignee.equals(assigneeId);
+        if (assigneeId != null && !keepHistoricalAssignee) {
             projectService.requireAssignable(task.getProjectId(), assigneeId, actor.getTeamId());
             task.setAssigneeId(assigneeId);
         }
@@ -240,7 +262,8 @@ public class TaskService {
                     throw new ApiException(409, "请先将任务改派给当前可处理的团队成员，再重新打开");
                 }
             }
-            if (!TaskItem.TODO.equals(status) && TaskItem.TODO.equals(previousStatus)) {
+            if (TaskItem.TODO.equals(previousStatus)
+                    || (TaskItem.DONE.equals(previousStatus) && TaskItem.DOING.equals(status))) {
                 requireCompletedPredecessors(task);
             }
             var config = workflow.config(task.getProjectId());
@@ -271,6 +294,8 @@ public class TaskService {
             throw new ApiException(409, "该审批已处理");
         }
         if (!TaskWorkflow.REVIEW.equals(task.getStatus())) throw new ApiException(409, "任务不在待验收状态");
+        // Rejecting a review reopens the task. Its predecessors may have changed since submission.
+        if (!approved) requireCompletedPredecessors(task);
         workflow.decide(approvalId, approved, reason);
         recordActivity(actor, task, "APPROVAL_" + outcome, null, Long.toString(approvalId));
         transition(actor, task, approved ? TaskItem.DONE : TaskItem.DOING);
@@ -294,8 +319,9 @@ public class TaskService {
         if (approver == null) throw new ApiException(409, "请先在项目设置中指定新的审批人");
         projectService.requireAssignable(task.getProjectId(), approver, actor.getTeamId());
         if (!approver.equals(approval.approverId())) {
-            workflow.reassign(taskId, approvalId, approver);
-            recordActivity(actor, task, "APPROVAL_REASSIGNED", approval.approverId().toString(), approver.toString());
+            long transferId = recordActivity(actor, task, "APPROVAL_REASSIGNED",
+                    approval.approverId().toString(), approver.toString());
+            workflow.reassign(taskId, approvalId, approver, transferId);
         }
         return toView(task);
     }
@@ -338,10 +364,11 @@ public class TaskService {
                 a.getBeforeValue(), a.getAfterValue(), a.getCreatedAt())).toList();
     }
 
-    private void recordActivity(TeamMember actor, TaskItem task, String action, String before, String after) {
+    private long recordActivity(TeamMember actor, TaskItem task, String action, String before, String after) {
         TaskActivity row = new TaskActivity(); row.setTaskId(task.getId()); row.setActorId(actor.getAccountId());
         row.setAction(action); row.setBeforeValue(before); row.setAfterValue(after); row.setCreatedAt(teamCalendar.now());
         activities.insert(row);
+        return row.getId();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -353,7 +380,7 @@ public class TaskService {
         comment.setTaskId(task.getId());
         comment.setAuthorId(member.getAccountId());
         comment.setContent(content);
-        comment.setCreatedAt(LocalDateTime.now());
+        comment.setCreatedAt(teamCalendar.now());
         comments.insert(comment);
         Set<Long> recipients = new LinkedHashSet<>();
         recipients.add(task.getAssigneeId());

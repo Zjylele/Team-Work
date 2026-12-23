@@ -71,6 +71,10 @@ for (const width of [390, 1131, 1440]) {
     assert.ok(await page.getByRole('region', { name: '模型调用记录' }).evaluate(el =>
       el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth))
     assert.ok(await page.locator('.settings-page').evaluate(el => el.scrollWidth <= el.clientWidth))
+    if (width === 390) {
+      assert.ok(await page.locator('.settings-page').evaluate(el => el.clientWidth >= 280), '窄屏应为内容保留足够宽度，而不是仅隐藏溢出')
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '窄屏页面不应横向滚动')
+    }
     const input = page.getByRole('textbox', { name: '默认模型 ID' })
     await input.fill('')
     await save.click()
@@ -115,5 +119,7 @@ test('普通成员只看个人记录，无团队设置操作', async t => {
   await page.getByRole('heading', { name: /我的模型调用记录/ }).waitFor()
   assert.equal(await page.getByRole('button', { name: /保存团队设置|添加供应商/ }).count(), 0)
   assert.equal(await page.getByRole('switch', { name: '启用团队智能体' }).count(), 0)
+  assert.ok(await page.getByRole('region', { name: '模型调用记录' }).evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.ok(await page.locator('.settings-page').evaluate(el => el.clientWidth >= 280))
   assert.deepEqual(writes, [])
 })

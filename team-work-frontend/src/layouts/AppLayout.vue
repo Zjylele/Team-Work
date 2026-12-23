@@ -119,4 +119,13 @@ async function logout() {
   min-width: 0;
   --workspace-padding: 24px 28px;
 }
+@media (max-width: 600px) {
+  .shell { flex-direction: column; }
+  .side { width: 100%; padding: 8px 12px; }
+  .brand { padding-bottom: 8px; }
+  .side nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .nav-item { text-align: center; padding: 8px 4px; }
+  .side-foot { margin-top: 8px; }
+  .main { --workspace-padding: 12px; }
+}
 </style>

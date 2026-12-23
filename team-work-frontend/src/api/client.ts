@@ -95,7 +95,7 @@ export const taskApi = {
   list: (projectId: number) => get<Task[]>(`/api/projects/${projectId}/tasks`),
   create: (
     projectId: number,
-    body: { title: string; description?: string; assigneeId: number; stageId: number; priority?: TaskPriority; startDate?: string; dueDate?: string },
+    body: { title: string; description?: string; assigneeId: number; stageId: number; priority?: TaskPriority; startDate?: string; dueDate?: string; initialStatus?: Exclude<TaskStatus, 'REVIEW'> },
   ) => post<Task>(`/api/projects/${projectId}/tasks`, body),
   get: (taskId: number) => get<Task>(`/api/tasks/${taskId}`),
   update: (taskId: number, body: { title?: string; description?: string; assigneeId?: number; stageId?: number; priority?: TaskPriority; startDate?: string; dueDate?: string }) =>

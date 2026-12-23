@@ -41,3 +41,7 @@ mvn -Dtest=MySqlIsolationTest,DraftFlowTest test
 只有测试类路径加载隔离初始化器。每个 Spring 上下文独占一个 `teamwork_it_<32 位随机十六进制>` 库，Flyway、Hikari 和应用使用同一新库。缓存的上下文仍依赖原用例的事务回滚；会提交数据的发布事务用例使用独立上下文。正常关闭时只清理本上下文成功新建的库，不按前缀批量清理。若进程被强制结束，可能留下临时库，需先核实归属和作业状态再处理。
 
 [MySqlIsolationTest](src/test/java/com/teamwork/backend/MySqlIsolationTest.java) 在自建的临时库提交一支团队，把下一个上下文的连接配置指回这个库，验证新上下文从空团队表开始、原团队不变，且新库在关闭时被回收。
+
+## 任务时间口径
+
+新建任务、任务动态、评论和站内通知的创建时间统一按 `app.team.time-zone`（默认 `Australia/Perth`，UTC+8）写入和展示，不依赖 JVM 默认时区。接口保持原有的无时区本地时间格式。历史 `DATETIME` 没有记录原服务器时区；升级不会猜测偏移或批量改写旧数据。若曾以不同时区运行，需根据实际部署时区和时段核实历史记录，不能对全表统一加减 8 小时。

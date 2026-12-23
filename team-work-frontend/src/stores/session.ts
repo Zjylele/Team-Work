@@ -185,6 +185,7 @@ export const useSessionStore = defineStore('session', () => {
     isCreator,
     isMember,
     refresh,
+    loadMembers,
     register,
     login,
     logout,

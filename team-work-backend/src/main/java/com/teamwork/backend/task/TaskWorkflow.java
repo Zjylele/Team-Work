@@ -85,10 +85,11 @@ class TaskWorkflow {
                 }, taskId);
     }
 
-    void reassign(Long taskId, Long approvalId, Long approverId) {
+    void reassign(Long taskId, Long approvalId, Long approverId, long transferId) {
         db.update("UPDATE approval_instance SET approver_id=? WHERE id=? AND task_id=?",
                 approverId, approvalId, taskId);
-        event(taskId, approverId, "TASK_REVIEW_REQUESTED", approvalId + ":" + approverId);
+        // A → B → A → B is three transfers of one approval, not a retry of the first.
+        event(taskId, approverId, "TASK_REVIEW_REQUESTED", approvalId + ":transfer:" + transferId);
     }
 
     void decide(Long approvalId, boolean approved, String comment) {

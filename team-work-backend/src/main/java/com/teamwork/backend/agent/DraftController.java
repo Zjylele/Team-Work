@@ -39,7 +39,7 @@ class DraftController {
     private final ModelSettings settings;
     private final boolean enabled;
     private final int days, receipts;
-    private static final DraftData EMPTY=new DraftData("","PRIVATE",null,"","","",false,List.of(),List.of(),List.of(),"",List.of());
+    private static final DraftData EMPTY=new DraftData("","PRIVATE",null,"","","",false,List.of(),List.of(),List.of(),"",List.of(),"");
     private static final DraftPreview PENDING=new DraftPreview(List.of("请先生成或编辑草案"),List.of(),"","",List.of());
 
     DraftController(CurrentAccount account,ProjectService projects,DraftStore store,DraftGenerator generator,
@@ -127,7 +127,7 @@ class DraftController {
                         var tasks=generated.tasks().stream().map(t->match(t,options)).toList();
                         var data=new DraftData(generated.name(),generated.visibility(),null,generated.goal(),
                                 generated.deliverables(),generated.acceptance(),generated.skipBrief(),generated.stages(),
-                                tasks,generated.plans(),generated.notes(),generated.removed());
+                                tasks,generated.plans(),generated.notes(),generated.removed(),generated.extractionWarning());
                         persist(id,version,data);
                     });
                 } catch(RuntimeException e) {
@@ -208,17 +208,23 @@ class DraftController {
         if(!store.save(id,version,data,preview,date,template(data))) throw new ApiException(409,"草案已变化，请刷新");
     }
 
+    private static DraftData editedData(DraftStore.Row row, Edit edit) {
+        row.editable(edit.version());
+        // The original material is discarded after generation. Keep its warning across edits.
+        return edit.data().withExtractionWarning(row.view().data().extractionWarning());
+    }
+
     @PostMapping("/{id}/preview") DraftPreview preview(@PathVariable UUID id,@Valid @RequestBody Edit edit) {
-        store.find(writer(),id,false).editable(edit.version());
-        return preview(edit.data(),edit.version()+1,today());
+        var data=editedData(store.find(writer(),id,false),edit);
+        return preview(data,edit.version()+1,today());
     }
 
     @PutMapping("/{id}") DraftStore.View save(@PathVariable UUID id,@Valid @RequestBody Edit edit) {
         var actor=writer();
         return tx.execute(s->{
             settings.lockActor(actor,true);
-            store.find(actor,id,true).editable(edit.version());
-            persist(id,edit.version(),edit.data());
+            var data=editedData(store.find(actor,id,true),edit);
+            persist(id,edit.version(),data);
             return read(id);
         });
     }

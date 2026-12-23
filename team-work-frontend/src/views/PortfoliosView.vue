@@ -32,6 +32,8 @@ const dialog = ref(false)
 const busy = ref(false)
 const editing = ref<number>()
 const form = ref({ name: '', projectIds: [] as number[] })
+const nameLimit = 64
+const nameError = computed(() => form.value.name.trim().length > nameLimit ? `项目集名称不能超过 ${nameLimit} 个字符` : '')
 let drillVersion = 0
 
 async function load() {
@@ -96,7 +98,7 @@ function open(item?: Portfolio) {
 }
 
 async function save() {
-  if (busy.value || !form.value.name.trim()) return
+  if (busy.value || !form.value.name.trim() || nameError.value) return
   busy.value = true
   try {
     const payload = { ...form.value, name: form.value.name.trim() }
@@ -186,13 +188,15 @@ async function remove(item: Portfolio) {
 
     <el-dialog v-model="dialog" :title="editing ? '编辑项目集' : '新建项目集'" width="min(92vw, 540px)">
       <el-form label-position="top" @submit.prevent="save">
-        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="80" /></el-form-item>
+        <el-form-item label="名称" required :error="nameError">
+          <el-input v-model="form.name" :aria-invalid="!!nameError" :placeholder="`最多 ${nameLimit} 个字符`" />
+        </el-form-item>
         <el-form-item label="项目">
           <el-select v-model="form.projectIds" multiple filterable placeholder="选择项目">
             <el-option v-for="project in projects" :key="project.id" :value="project.id" :label="project.name" />
           </el-select>
         </el-form-item>
-        <el-button type="primary" native-type="submit" :loading="busy" :disabled="!form.name.trim()">保存</el-button>
+        <el-button type="primary" native-type="submit" :loading="busy" :disabled="!form.name.trim() || !!nameError">保存</el-button>
       </el-form>
     </el-dialog>
   </section>

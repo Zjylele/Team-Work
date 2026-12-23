@@ -19,18 +19,19 @@ before(async () => {
 after(async () => { await browser?.close() })
 
 async function openDraft(t, plans = [{ id: 'p1', type: 'MILESTONE', name: '首轮验收（2026-12-18）',
-  start: '', end: '2026-12-18', taskIds: ['t1', 't2'] }], due = '2026-12-16') {
+  start: '', end: '2026-12-18', taskIds: ['t1', 't2'] }], due = '2026-12-16', extractionWarning = '') {
   const context = await browser.newContext({ baseURL, serviceWorkers: 'block' })
   t.after(() => context.close())
   const page = await context.newPage()
   page.setDefaultTimeout(5000)
   let draft = {
-    id: 'test-draft', version: 1, status: 'EDITING', message: '', preview, receipt: null,
+    id: 'test-draft', version: 1, status: 'EDITING', message: '', receipt: null,
+    preview: { ...preview, warnings: extractionWarning ? [extractionWarning] : [] },
     updatedAt: '2026-12-11T00:00:00',
     data: {
       name: '校园活动', visibility: 'PRIVATE', templateId: null, skipBrief: false,
       goal: '实现报名', deliverables: '报名页面', acceptance: '可提交报名', notes: '',
-      stages: ['开发'], removed: [],
+      stages: ['开发'], removed: [], extractionWarning,
       tasks: [
         { id: 't1', title: '实现报名页面', stage: '开发', ownerId: 11, ownerName: '王敏',
           due, source: '原文明确', evidence, dependency: '' },
@@ -54,7 +55,10 @@ async function openDraft(t, plans = [{ id: 'p1', type: 'MILESTONE', name: '首�
       draft = { ...draft, version: draft.version + 1, data: body.data }
       return route.fulfill({ json: draft })
     }
-    if (request.method() !== 'GET') return route.abort()
+    if (request.method() !== 'GET') {
+      calls.push(request.postDataJSON())
+      return route.abort()
+    }
     const responses = {
       '/api/auth/me': account,
       '/api/auth/csrf': { token: 'mock-token', headerName: 'X-CSRF-TOKEN' },
@@ -82,6 +86,20 @@ async function projectEdits(page, calls) {
   assert.equal(calls.length, 1)
   return calls[0].data
 }
+
+test('材料被截断时确认框再次提示遗漏范围，取消不创建项目', async t => {
+  const { page, calls } = await openDraft(t, [], '', '任务已截断，仅提取前 50 项。')
+  await page.getByText('任务已截断，仅提取前 50 项。', { exact: true }).waitFor()
+  const dialog = page.waitForEvent('dialog')
+  const click = page.getByRole('button', { name: '确认并创建' }).click()
+  const confirm = await dialog
+  const message = confirm.message()
+  await confirm.dismiss()
+  await click
+  assert.match(message, /任务.*50/)
+  assert.match(message, /预览/)
+  assert.equal(calls.length, 0)
+})
 
 test('单行改派在预览请求中标为用户指定并保留证据', async t => {
   const { page, calls } = await openDraft(t)
