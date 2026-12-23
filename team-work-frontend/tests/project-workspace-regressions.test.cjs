@@ -47,7 +47,7 @@ async function openWorkspace(t, path, config, { includeEmptyStage = false, fixtu
     const endpoint = new URL(request.url()).pathname
     if (request.method() !== 'GET') writes.push([request.method(), endpoint, request.postDataJSON()])
     const override = fixtures[request.method() + ' ' + endpoint]
-    if (override) return route.fulfill(override)
+    if (override) return route.fulfill(typeof override === 'function' ? override(request) : override)
     if (request.method() === 'POST' && endpoint === '/api/projects/1/planning') {
       const body = request.postDataJSON()
       planRequests.push(body)
@@ -313,4 +313,48 @@ test('#51 only approval-free boards offer direct creation in Done', async t => {
   await dialog.getByRole('button', { name: '创建任务' }).click()
   await dialog.getByText(/审批通过后/).waitFor()
   assert.deepEqual(writes, [])
+})
+
+
+test('#51 creates tasks in the intended column with a single atomic request', async t => {
+  const fixtures = {
+    'POST /api/projects/1/tasks': request => {
+      const body = request.postDataJSON()
+      return { json: { ...task, id: 3, title: body.title, status: body.initialStatus ?? 'TODO' } }
+    },
+    'GET /api/tasks/3': { json: { ...task, id: 3, title: '原子创建' } },
+  }
+  const { page, writes } = await openWorkspace(t, projectPath, { mode: 'board' }, { fixtures })
+  for (const [label, status] of [['进行中', 'DOING'], ['已完成', 'DONE']]) {
+    await page.getByRole('button', { name: '在' + label + '新建任务' }).click()
+    const dialog = page.getByRole('dialog', { name: '新建任务' })
+    await dialog.getByRole('textbox', { name: '标题' }).fill('原子创建')
+    await dialog.getByRole('button', { name: '创建任务' }).click()
+    await page.waitForURL('**/tasks/3')
+    assert.deepEqual(writes.map(([method, url]) => [method, url]), [['POST', '/api/projects/1/tasks']])
+    assert.equal(writes[0][2].initialStatus, status)
+    writes.length = 0
+    await page.goto(projectPath)
+  }
+})
+
+test('#51 rejected atomic creation leaves the dialog and does not navigate or correct status', async t => {
+  const fixtures = {
+    'POST /api/projects/1/tasks': request => request.postDataJSON().initialStatus === 'DONE'
+      ? { status: 409, json: { message: '请通过审批完成或退回任务' } }
+      : { json: { ...task, id: 3, title: '并发开启审批', status: 'TODO' } },
+    'PUT /api/tasks/3/status': { status: 409, json: { message: '请通过审批完成或退回任务' } },
+  }
+  const { page, writes } = await openWorkspace(t, projectPath, { mode: 'board' }, { fixtures })
+  await page.getByRole('button', { name: '在已完成新建任务' }).click()
+  const dialog = page.getByRole('dialog', { name: '新建任务' })
+  const title = dialog.getByRole('textbox', { name: '标题' })
+  await title.fill('并发开启审批')
+  // The approval-free recheck passed, but the backend must reject the raced write.
+  await dialog.getByRole('button', { name: '创建任务' }).click()
+  await page.getByText('请通过审批完成或退回任务', { exact: true }).waitFor()
+  assert.equal(await title.inputValue(), '并发开启审批')
+  assert.equal(new URL(page.url()).pathname, projectPath)
+  assert.deepEqual(writes.map(([method, url]) => [method, url]), [['POST', '/api/projects/1/tasks']])
+  assert.equal(writes[0][2].initialStatus, 'DONE')
 })

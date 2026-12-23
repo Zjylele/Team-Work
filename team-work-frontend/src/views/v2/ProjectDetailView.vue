@@ -632,9 +632,11 @@ async function createTask() {
     return
   }
   const id = projectId.value
+  const initialStatus = newTaskStatus.value
+  if (initialStatus === 'REVIEW') return
   creatingTask.value = true
   try {
-    if (newTaskStatus.value === 'DONE') {
+    if (initialStatus === 'DONE') {
       // The project workflow may have changed while the dialog was open.
       const approver = await readApprover(id)
       if (id !== projectId.value || !taskDialog.value || newTaskStatus.value !== 'DONE') return
@@ -649,12 +651,11 @@ async function createTask() {
       description: taskForm.description || undefined,
       assigneeId,
       stageId: taskForm.stageId,
+      initialStatus: initialStatus === 'TODO' ? undefined : initialStatus,
     })
     if (id !== projectId.value) return
     tasks.value.push(created)
     taskDialog.value = false
-    await moveTask(created, newTaskStatus.value)
-    if (id !== projectId.value) return
     if (stayOnBoard.value) {
       ElMessage.success('任务已创建')
     } else {
