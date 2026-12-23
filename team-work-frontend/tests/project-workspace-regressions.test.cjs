@@ -238,6 +238,27 @@ test('#46 explains a departed assignee and clears only that filter and the brows
   assert.deepEqual(writes, [])
 })
 
+test('#46 refreshes a departed assignee on in-app return without reloading', async t => {
+  let memberLeft = false
+  const { page } = await openWorkspace(t, projectPath, { assigneeId: 8, status: 'TODO' }, { fixtures: {
+    'GET /api/team/members': () => ({
+      json: memberLeft ? [account] : [account, { id: 8, displayName: '苏青', role: 'MEMBER' }],
+    }),
+  } })
+  await page.getByText('没有匹配的任务', { exact: true }).waitFor()
+  await openFilters(page)
+  await page.locator('#project-task-filters').getByText('苏青', { exact: true }).waitFor()
+  await page.locator('.project-header a[href="/projects"]').click()
+  await page.waitForURL('**/projects')
+  memberLeft = true
+  await page.goBack()
+  await page.getByText(/负责人已退队/).waitFor()
+  await page.getByRole('button', { name: '清除负责人筛选并取消默认' }).click()
+  await page.getByText('保留的任务', { exact: true }).waitFor()
+  assert.equal(await page.getByText('其它任务', { exact: true }).count(), 0)
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), defaultKey), null)
+})
+
 test('#46 preserves historical task matches for departed members', async t => {
   const past = { ...task, id: 9, assigneeId: 8, assigneeName: '苏青', title: '已交付文档', status: 'DONE' }
   const { page } = await openWorkspace(t, projectPath, { assigneeId: 8 }, { fixtures: {

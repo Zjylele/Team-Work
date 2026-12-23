@@ -245,6 +245,45 @@ class TaskWorkflowFlowTest {
         changeStatus(owner, last, "DOING").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DOING"));
     }
 
+    @Test
+    void rejectingReviewKeepsApprovalPendingUntilPredecessorsAreComplete() throws Exception {
+        var owner = register("reviewdependency");
+        postJson(owner, "/api/team", "{\"name\":\"Review\"}").andExpect(status().isOk());
+        String ownerId = id(mvc.perform(get("/api/auth/me").session(owner)), "$.id");
+        String project = "/api/projects/" + id(postJson(owner, "/api/projects", "{\"name\":\"Release\"}"), "$.id");
+        String stage = id(postJson(owner, project + "/stages", "{\"name\":\"Development\"}"), "$.id");
+        String body = """
+                {"title":"%s","stageId":%s,"assigneeId":%s}
+                """;
+        String first = id(postJson(owner, project + "/tasks", body.formatted("First", stage, ownerId)), "$.id");
+        String last = id(postJson(owner, project + "/tasks", body.formatted("Last", stage, ownerId)), "$.id");
+        postJson(owner, project + "/dependencies", """
+                {"predecessorTaskId":%s,"successorTaskId":%s}
+                """.formatted(first, last)).andExpect(status().isOk());
+        changeStatus(owner, first, "DONE").andExpect(status().isOk());
+        configureReviewer(owner, project, ownerId);
+        String task = "/api/tasks/" + last;
+        postJson(owner, task + "/start", "{}").andExpect(status().isOk());
+        postJson(owner, task + "/complete", "{}").andExpect(jsonPath("$.status").value("REVIEW"));
+        String approval = id(mvc.perform(get(task + "/approvals").session(owner)), "$[0].id");
+        String decision = task + "/approvals/" + approval + "/decision";
+        String reject = "{\"approved\":false,\"comment\":\"Rework\"}";
+
+        changeStatus(owner, first, "TODO").andExpect(status().isOk());
+        postJson(owner, decision, reject).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("请先完成前置任务"));
+        mvc.perform(get(task).session(owner)).andExpect(jsonPath("$.status").value("REVIEW"));
+        mvc.perform(get(task + "/approvals").session(owner)).andExpect(jsonPath("$[0].status").value("PENDING"));
+
+        String predecessor = "/api/tasks/" + first;
+        postJson(owner, predecessor + "/start", "{}").andExpect(status().isOk());
+        postJson(owner, predecessor + "/complete", "{}").andExpect(status().isOk());
+        String review = id(mvc.perform(get(predecessor + "/approvals").session(owner)), "$[0].id");
+        postJson(owner, predecessor + "/approvals/" + review + "/decision", "{\"approved\":true}")
+                .andExpect(jsonPath("$.status").value("DONE"));
+        postJson(owner, decision, reject).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DOING"));
+    }
+
     private ResultActions changeStatus(MockHttpSession owner, String taskId, String status) throws Exception {
         return mvc.perform(put("/api/tasks/" + taskId + "/status").session(owner).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"%s\"}".formatted(status)));

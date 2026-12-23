@@ -291,6 +291,8 @@ async function load(resetView = false) {
       projectApi.fields(id).catch(() => []),
       projectApi.members(id).catch(() => []),
       readApprover(id),
+      // Another user may have left the team while this tab was on a different page.
+      resetView ? session.loadMembers().catch(() => undefined) : undefined,
     ])
     if (version !== loadVersion) return
     const current = projects.find(item => item.id === id)

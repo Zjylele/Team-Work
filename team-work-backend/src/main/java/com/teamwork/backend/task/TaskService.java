@@ -294,6 +294,8 @@ public class TaskService {
             throw new ApiException(409, "该审批已处理");
         }
         if (!TaskWorkflow.REVIEW.equals(task.getStatus())) throw new ApiException(409, "任务不在待验收状态");
+        // Rejecting a review reopens the task. Its predecessors may have changed since submission.
+        if (!approved) requireCompletedPredecessors(task);
         workflow.decide(approvalId, approved, reason);
         recordActivity(actor, task, "APPROVAL_" + outcome, null, Long.toString(approvalId));
         transition(actor, task, approved ? TaskItem.DONE : TaskItem.DOING);
